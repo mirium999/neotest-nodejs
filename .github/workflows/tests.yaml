@@ -42,17 +42,32 @@ jobs:
           version: ${{ matrix.version }}
       - name: Install neotest-nodejs dependencies
         run: |
-          mkdir -p ~/.local/share/nvim/site/pack/vendor/start
-          git clone --depth 1 https://github.com/nvim-lua/plenary.nvim.git ~/.local/share/nvim/site/pack/vendor/start/plenary.nvim
-          git clone --depth 1 https://github.com/nvim-neotest/neotest.git ~/.local/share/nvim/site/pack/vendor/start/neotest
-          git clone --depth 1 https://github.com/nvim-neotest/nvim-nio ~/.local/share/nvim/site/pack/vendor/start/nvim-nio
-          if nvim --version | head -n 1 | grep -q 'NVIM v0\.12'; then
-            git clone --depth 1 https://github.com/nvim-treesitter/nvim-treesitter.git ~/.local/share/nvim/site/pack/vendor/start/nvim-treesitter
-            nvim --headless -c 'lua require("nvim-treesitter").install({ "javascript", "typescript" }, { summary = true }):wait(5 * 60 * 1000); vim.cmd("TSLog"); vim.cmd.quitall()'
+          pack_root="${XDG_DATA_HOME:-$HOME/.local/share}/nvim/site/pack/core/opt"
+          mkdir -p "$pack_root"
+          git clone --depth 1 https://github.com/nvim-lua/plenary.nvim.git "$pack_root/plenary.nvim"
+          git clone --depth 1 https://github.com/nvim-neotest/neotest.git "$pack_root/neotest"
+          git clone --depth 1 https://github.com/nvim-neotest/nvim-nio "$pack_root/nvim-nio"
+          treesitter_branch=$(nvim --headless -u NONE -l /dev/stdin <<'LUA'
+          io.write(vim.fn.has("nvim-0.12") == 1 and "main" or "master")
+          LUA
+          )
+          git clone --depth 1 --branch "$treesitter_branch" https://github.com/nvim-treesitter/nvim-treesitter.git "$pack_root/nvim-treesitter"
+      - name: Install and verify Tree-sitter parsers
+        run: |
+          nvim --headless --noplugin -u NONE -l /dev/stdin <<'LUA'
+          vim.cmd.packadd("nvim-treesitter")
+          local languages = { "javascript", "typescript" }
+          if vim.fn.has("nvim-0.12") == 1 then
+            require("nvim-treesitter").install(languages, { summary = true }):wait(5 * 60 * 1000)
+            vim.cmd("TSLog")
           else
-            git clone --depth 1 --branch master https://github.com/nvim-treesitter/nvim-treesitter.git ~/.local/share/nvim/site/pack/vendor/start/nvim-treesitter
-            nvim --headless -c 'TSInstallSync javascript typescript | quit'
-          fi
+            vim.cmd("TSInstallSync " .. table.concat(languages, " "))
+          end
+          for _, language in ipairs(languages) do
+            vim.treesitter.get_string_parser("", language):parse()
+            print("Loaded Tree-sitter parser for " .. language)
+          end
+          LUA
       - name: Run tests
         run: |
           nvim --version
@@ -60,6 +75,7 @@ jobs:
       - name: Dump neotest log
         if: '!cancelled()'
         run: |
-          if [[ -f ~/.local/state/nvim/neotest.log ]]; then
-            cat ~/.local/state/nvim/neotest.log
+          log="${XDG_STATE_HOME:-$HOME/.local/state}/nvim/neotest.log"
+          if [[ -f "$log" ]]; then
+            cat "$log"
           fi
