@@ -1,21 +1,29 @@
 #!/bin/bash
 
-tempfile=".test_output.tmp"
+set -o pipefail
 
-if [[ -n $1 ]]; then
-	nvim --headless --noplugin -u tests/minimal_init.lua -c "PlenaryBustedFile $1" | tee "${tempfile}"
+log=$(mktemp) || exit 1
+trap 'rm -f "$log"' EXIT
+
+files=()
+if [[ -n ${1:-} ]]; then
+	command='lua local ok, err = pcall(require("plenary.busted").run, vim.fn.argv(0)); if not ok then io.stderr:write(tostring(err) .. "\n"); vim.cmd.cquit() end'
+	files=(-- "$1")
 else
-	nvim --headless --noplugin -u tests/minimal_init.lua -c "PlenaryBustedDirectory tests/ {minimal_init = 'tests/minimal_init.lua'}" | tee "${tempfile}"
+	command="PlenaryBustedDirectory tests/ {minimal_init = 'tests/minimal_init.lua'}"
 fi
 
-# Plenary doesn't emit exit code 1 when tests have errors during setup
-errors=$(sed 's/\x1b\[[0-9;]*m//g' "${tempfile}" | awk '/(Errors|Failed) :/ {print $3}' | grep -v '0')
+# Load the test setup explicitly so an initialization error exits before Plenary starts.
+nvim --headless --noplugin -u NONE \
+	-c 'lua local ok, err = pcall(dofile, "tests/minimal_init.lua"); if not ok then io.stderr:write(tostring(err) .. "\n"); vim.cmd.cquit() end' \
+	-c "$command" "${files[@]}" 2>&1 | tee "$log" || exit "$?"
 
-rm "${tempfile}"
-
-if [[ -n $errors ]]; then
-	echo "Tests failed"
+# Plenary can exit successfully after setup errors or when no tests ran.
+if ! sed 's/\x1b\[[0-9;]*m//g' "$log" | awk '
+	/^[[:space:]]*Success:[[:space:]]+[0-9]+[[:space:]]*$/ { passed += $2 }
+	/^[[:space:]]*(Failed|Errors)[[:space:]]+:[[:space:]]+[0-9]+[[:space:]]*$/ { failed += $3 }
+	END { exit (passed == 0 || failed != 0) }
+'; then
+	echo "Tests failed or no tests ran" >&2
 	exit 1
 fi
-
-exit 0
