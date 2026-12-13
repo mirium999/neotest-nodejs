@@ -31,10 +31,25 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Install npm packages
-        run: npm install -g tree-sitter-cli@latest
-      - name: Verify tree-sitter-cli installation
-        run: tree-sitter --version
+      - name: Set up cargo-binstall
+        uses: cargo-bins/cargo-binstall@61bf47cba4e290bf1ba43faad383b29f44f7e5c6 # v1.30.0
+        with:
+          version: '1.30.0'
+      - name: Install tree-sitter-cli
+        env:
+          NEOVIM_VERSION: ${{ matrix.version }}
+        run: |
+          if [[ "$NEOVIM_VERSION" == "v0.10.0" ]]; then
+            version=0.25.10
+            # The 0.25 release has a gzip binary for Linux x64 and no binstall metadata.
+            cargo binstall --no-confirm --strategies crate-meta-data \
+              --pkg-url 'https://github.com/tree-sitter/tree-sitter/releases/download/v{ version }/tree-sitter-linux-x64.gz' \
+              --pkg-fmt gz "tree-sitter-cli@$version"
+          else
+            version=0.26.10
+            cargo binstall --no-confirm --strategies crate-meta-data "tree-sitter-cli@$version"
+          fi
+          tree-sitter --version
       - name: Neovim setup
         uses: rhysd/action-setup-vim@v1
         with:
