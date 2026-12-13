@@ -15,18 +15,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        version: ['v0.10.0', 'stable']
-    runs-on: ${{ matrix.os }}
+        profile: [legacy, current]
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v5
-      - run: date +%F > todays-date
+      - name: Read pinned tool versions
+        id: versions
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          jq -er --arg profile "$PROFILE" '
+            (.profiles[$profile] // error("Unknown CI profile")) |
+            "neovim=\(.neovim)\ntree_sitter_cli=\(.tree_sitter_cli)"
+          ' .github/ci-versions.json >> "$GITHUB_OUTPUT"
       - name: Cache
         uses: actions/cache@v4
         with:
           path: _neovim
-          key: ${{ runner.os }}-${{ matrix.version }}-${{ hashFiles('todays-date') }}
+          key: neovim-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.neovim }}
       - name: Setup node
         uses: actions/setup-node@v4
         with:
@@ -37,16 +44,15 @@ jobs:
           version: '1.30.0'
       - name: Install tree-sitter-cli
         env:
-          NEOVIM_VERSION: ${{ matrix.version }}
+          TREE_SITTER_CLI_VERSION: ${{ steps.versions.outputs.tree_sitter_cli }}
         run: |
-          if [[ "$NEOVIM_VERSION" == "v0.10.0" ]]; then
-            version=0.25.10
+          version="$TREE_SITTER_CLI_VERSION"
+          if [[ "$version" == 0.25.* ]]; then
             # The 0.25 release has a gzip binary for Linux x64 and no binstall metadata.
             cargo binstall --no-confirm --strategies crate-meta-data \
               --pkg-url 'https://github.com/tree-sitter/tree-sitter/releases/download/v{ version }/tree-sitter-linux-x64.gz' \
               --pkg-fmt gz "tree-sitter-cli@$version"
           else
-            version=0.26.10
             cargo binstall --no-confirm --strategies crate-meta-data "tree-sitter-cli@$version"
           fi
           tree-sitter --version
@@ -54,19 +60,33 @@ jobs:
         uses: rhysd/action-setup-vim@v1
         with:
           neovim: true
-          version: ${{ matrix.version }}
-      - name: Install neotest-nodejs dependencies
+          version: ${{ steps.versions.outputs.neovim }}
+      - name: Install pinned Neovim plugins
+        env:
+          PROFILE: ${{ matrix.profile }}
         run: |
           pack_root="${XDG_DATA_HOME:-$HOME/.local/share}/nvim/site/pack/core/opt"
-          mkdir -p "$pack_root"
-          git clone --depth 1 https://github.com/nvim-lua/plenary.nvim.git "$pack_root/plenary.nvim"
-          git clone --depth 1 https://github.com/nvim-neotest/neotest.git "$pack_root/neotest"
-          git clone --depth 1 https://github.com/nvim-neotest/nvim-nio "$pack_root/nvim-nio"
-          treesitter_branch=$(nvim --headless -u NONE -l /dev/stdin <<'LUA'
-          io.write(vim.fn.has("nvim-0.12") == 1 and "main" or "master")
-          LUA
-          )
-          git clone --depth 1 --branch "$treesitter_branch" https://github.com/nvim-treesitter/nvim-treesitter.git "$pack_root/nvim-treesitter"
+          install_plugin() {
+            local name=$1 repository=$2 commit=$3
+            local destination="$pack_root/$name"
+            git init -q "$destination"
+            git -C "$destination" remote add origin "https://github.com/$repository.git"
+            git -C "$destination" fetch --depth 1 origin "$commit"
+            git -C "$destination" checkout --quiet --detach FETCH_HEAD
+            echo "$name $(git -C "$destination" rev-parse HEAD)"
+          }
+
+          plugins=$(jq -er '
+            .plugins | to_entries[] | [.key, .value.repository, .value.commit] | @tsv
+          ' .github/ci-versions.json)
+          while IFS=$'\t' read -r name repository commit; do
+            install_plugin "$name" "$repository" "$commit"
+          done <<< "$plugins"
+
+          treesitter_commit=$(jq -er --arg profile "$PROFILE" '
+            .profiles[$profile].nvim_treesitter.commit
+          ' .github/ci-versions.json)
+          install_plugin nvim-treesitter nvim-treesitter/nvim-treesitter "$treesitter_commit"
       - name: Install and verify Tree-sitter parsers
         run: |
           nvim --headless --noplugin -u NONE -l /dev/stdin <<'LUA'

@@ -1,0 +1,34 @@
+{
+  "profiles": {
+    "legacy": {
+      "neovim": "v0.10.0",
+      "tree_sitter_cli": "0.25.10",
+      "nvim_treesitter": {
+        "branch": "master",
+        "commit": "cf12346a3414fa1b06af75c79faebe7f76df080a"
+      }
+    },
+    "current": {
+      "neovim": "v0.13.0",
+      "tree_sitter_cli": "0.26.10",
+      "nvim_treesitter": {
+        "branch": "main",
+        "commit": "d3b72927d068ca6d30a7e2abf2eea660a14414a9"
+      }
+    }
+  },
+  "plugins": {
+    "plenary.nvim": {
+      "repository": "nvim-lua/plenary.nvim",
+      "commit": "74b06c6c75e4eeb3108ec01852001636d85a932b"
+    },
+    "neotest": {
+      "repository": "nvim-neotest/neotest",
+      "commit": "27bf921498043f7ecd821d6db68d05de244bbd02"
+    },
+    "nvim-nio": {
+      "repository": "nvim-neotest/nvim-nio",
+      "commit": "edcc181a875301dd21840189aa2f2f9ad69fc172"
+    }
+  }
+}
