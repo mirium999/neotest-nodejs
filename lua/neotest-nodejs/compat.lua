@@ -2,10 +2,12 @@ local compat = {}
 
 compat.uv = vim.uv or vim.loop
 
----@param tbl table
+---@param tbl unknown[]
 ---@return table
 function compat.tbl_flatten(tbl)
-  return vim.iter(tbl):flatten():totable()
+  local iter = vim.iter(tbl)
+  iter:flatten()
+  return iter:totable()
 end
 
 ---@param tbl table
