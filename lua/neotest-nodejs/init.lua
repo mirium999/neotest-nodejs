@@ -1,4 +1,3 @@
----@diagnostic disable: undefined-field
 local async = require("neotest.async")
 local compat = require("neotest-nodejs.compat")
 local lib = require("neotest.lib")
@@ -15,12 +14,19 @@ local ResultStatus = types.ResultStatus
 ---@field testNamePattern string
 
 ---@class neotest.NodejsOptions
----@field nodeCommand? string | fun(): string
+---@field nodeCommand? string | fun(path: string): string
 ---@field nodeArguments? fun(defaultArguments: string[], nodeArgsContext: neotest-nodejs.NodeArgumentContext): string[]
----@field env? table<string, string> | fun(): table<string, string>
----@field cwd? string | fun(): string
----@field strategy_config? table<string, unknown> | fun(): table<string, unknown>
----@field isTestFile async fun(file_path: string?): boolean
+---@field env? table<string, string> | fun(specEnv: table<string, string>): table<string, string>
+---@field cwd? string | fun(path: string): string?
+---@field strategy_config? table<string, unknown> | fun(default_config: table<string, unknown>, args: neotest-nodejs.RunArgs): table<string, unknown>
+---@field isTestFile? async fun(file_path: string?): boolean
+
+---@class neotest-nodejs.Position : neotest.Position
+---@field is_parameterized? boolean
+---@field test_name_range? integer[]
+
+---@class neotest-nodejs.RunArgs : neotest.RunArgs
+---@field nodeCommand? string
 
 local M = {}
 
@@ -46,7 +52,7 @@ local NODE_TEST_PARAMETER_TYPES = {
 local NODE_TEST_NAMED_PARAMETER_REGEX = "\\$[%a%.]+"
 
 ---@param tree neotest.Tree
----@param pos neotest.Position
+---@param pos neotest-nodejs.Position
 ---@return boolean
 local function is_position_parameterized(tree, pos)
   if pos.is_parameterized then
@@ -57,6 +63,7 @@ local function is_position_parameterized(tree, pos)
 
   while parent do
     local parent_pos = parent:data()
+    ---@cast parent_pos neotest-nodejs.Position
 
     if parent_pos.is_parameterized then
       return true
@@ -75,7 +82,7 @@ local function replace_test_parameters_with_regex(name)
     name = name:gsub(parameter_type, ".*")
   end
 
-  return name:gsub(NODE_TEST_NAMED_PARAMETER_REGEX, ".*")
+  return (name:gsub(NODE_TEST_NAMED_PARAMETER_REGEX, ".*"))
 end
 
 ---@async
@@ -89,7 +96,7 @@ local function filter_dir(name)
   return name ~= "node_modules"
 end
 
----@param captured_nodes TSNode[]
+---@param captured_nodes table<string, TSNode>
 ---@return ("test" | "namespace")?
 local function get_match_type(captured_nodes)
   if captured_nodes["test.name"] then
@@ -101,6 +108,9 @@ local function get_match_type(captured_nodes)
 end
 
 -- Enrich `it.each` tests with metadata about TS node position
+---@param file_path string
+---@param source string
+---@param captured_nodes table<string, TSNode>
 function M.build_position(file_path, source, captured_nodes)
   local match_type = get_match_type(captured_nodes)
 
@@ -424,6 +434,7 @@ local function discover_positions(path)
     )) @test.definition
   ]]
 
+  -- Neotest supplies the omitted parse options and resolves string callbacks in its subprocess.
   ---@diagnostic disable-next-line: missing-fields
   local positions = lib.treesitter.parse_positions(path, query, {
     nested_tests = false,
@@ -683,7 +694,7 @@ local function parsed_output_to_results(data, consoleOut, target_file)
   return parsed_node_events_to_results(read_node_test_events(data), consoleOut, target_file)
 end
 
----@param args neotest.RunArgs
+---@param args neotest-nodejs.RunArgs
 ---@return neotest.RunSpec | nil
 local function build_spec(adapter_config, args)
   local tree = args.tree
@@ -693,6 +704,7 @@ local function build_spec(adapter_config, args)
   end
 
   local pos = tree:data()
+  ---@cast pos neotest-nodejs.Position
   local testNamePattern = ".*"
 
   if pos.type == types.PositionType.test or pos.type == types.PositionType.namespace then
@@ -840,11 +852,13 @@ local function create_adapter(opts)
     isTestFile = resolve_config_option(opts.isTestFile, default_is_test_file, true),
   }
 
-  if util.is_callable(opts.env) then
-    adapter_config.getEnv = opts.env
-  elseif opts.env then
+  local env = opts.env
+  if util.is_callable(env) then
+    ---@cast env fun(specEnv: table<string, string>): table<string, string>
+    adapter_config.getEnv = env
+  elseif type(env) == "table" then
     adapter_config.getEnv = function(specEnv)
-      return vim.tbl_extend("force", opts.env, specEnv)
+      return vim.tbl_extend("force", env, specEnv)
     end
   end
 
@@ -863,6 +877,7 @@ local function create_adapter(opts)
   end
 
   function adapter.build_spec(args)
+    ---@cast args neotest-nodejs.RunArgs
     return build_spec(adapter_config, args)
   end
 
