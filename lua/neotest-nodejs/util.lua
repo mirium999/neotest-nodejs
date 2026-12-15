@@ -71,9 +71,10 @@ M.path = (function()
   end
 
   -- Traverse the path calling cb along the way.
+  ---@param path string
   local function traverse_parents(path, cb)
-    path = compat.uv.fs_realpath(path)
-    local dir = path
+    local real_path = compat.uv.fs_realpath(path)
+    local dir = real_path
     -- Just in case our algo is buggy, don't infinite loop.
     for _ = 1, 100 do
       dir = dirname(dir)
@@ -81,8 +82,8 @@ M.path = (function()
         return
       end
       -- If we can't ascend further, then stop looking.
-      if cb(dir, path) then
-        return dir, path
+      if cb(dir, real_path) then
+        return dir, real_path
       end
       if is_fs_root(dir) then
         break
@@ -139,7 +140,7 @@ M.path = (function()
 end)()
 
 function M.search_ancestors(startpath, func)
-  validate({ func = { func, "f" } })
+  validate({ func = { func, "function" } })
   if func(startpath) then
     return startpath
   end
@@ -206,27 +207,33 @@ end
 --- Useful for watching a file which is written to by another process.
 ---@async
 ---@param file_path string
----@return (fun(): string, fun()) Iterator and callback to stop streaming
+---@return async fun(): string iterator
+---@return fun() stop_stream
 function M.stream(file_path)
   local queue = async.control.queue()
   local read_semaphore = async.control.semaphore(1)
 
+  -- nvim-nio forwards luv's string flags, which its fs_open annotation omits.
+  ---@diagnostic disable-next-line: param-type-mismatch
   local open_err, file_fd = async.uv.fs_open(file_path, "r", 438)
-  assert(not open_err, open_err)
+  assert(file_fd, open_err)
 
   local exit_future = async.control.future()
   local read = function()
     read_semaphore.with(function()
       local stat_err, stat = async.uv.fs_fstat(file_fd)
-      assert(not stat_err, stat_err)
-      local read_err, data = async.uv.fs_read(file_fd, stat.size, 0)
+      assert(stat, stat_err)
+      -- nvim-nio uses an older luv type name for the stat result.
+      local size = (stat --[[@as uv.fs_stat.result]]).size
+      local read_err, data = async.uv.fs_read(file_fd, size, 0)
       assert(not read_err, read_err)
       queue.put(data)
     end)
   end
 
   read()
-  local event = vim.loop.new_fs_event()
+  local event, event_err = compat.uv.new_fs_event()
+  assert(event, event_err)
   event:start(file_path, {}, function(err, _, _)
     assert(not err)
     async.run(read)
