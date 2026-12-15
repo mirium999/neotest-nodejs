@@ -110,7 +110,15 @@ jobs:
       - name: Dump neotest log
         if: '!cancelled()'
         run: |
-          log="${XDG_STATE_HOME:-$HOME/.local/state}/nvim/neotest.log"
+          if ! command -v nvim >/dev/null; then
+            exit 0
+          fi
+          log_dir=$(nvim --headless --noplugin -u NONE -l /dev/stdin <<'LUA'
+          local ok, log_dir = pcall(vim.fn.stdpath, "log")
+          io.write(ok and log_dir or vim.fn.stdpath("cache"))
+          LUA
+          )
+          log="$log_dir/neotest.log"
           if [[ -f "$log" ]]; then
             cat "$log"
           fi
