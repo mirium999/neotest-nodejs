@@ -1,5 +1,6 @@
 local compat = {}
 
+---@type uv
 compat.uv = vim.uv or vim.loop
 
 ---@param tbl unknown[]
