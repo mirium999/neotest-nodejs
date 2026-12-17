@@ -74,4 +74,17 @@ describe("adapter integration with node:test", function()
     local name = "calculator::skipped example"
     run_fixture("calculator.test.js", name, { [name] = ResultStatus.skipped })
   end)
+  nio.tests.it("reports skip and todo options at their discovered positions", function()
+    local skipped = "calculator::skipped example"
+    local todo = "calculator::todo example"
+    run_fixture("calculator.test.js", nil, {
+      ["calculator::add::adds positive numbers"] = ResultStatus.passed,
+      ["calculator::add::adds negative numbers"] = ResultStatus.passed,
+      ["calculator::divide::divides two numbers"] = ResultStatus.passed,
+      ["calculator::divide::throws when dividing by zero"] = ResultStatus.passed,
+      ["calculator::async work::resolves doubled value"] = ResultStatus.passed,
+      [skipped] = ResultStatus.skipped,
+      [todo] = ResultStatus.skipped,
+    })
+  end)
 end)

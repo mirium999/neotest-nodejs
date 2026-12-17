@@ -3,7 +3,7 @@ local async = require("nio").tests
 
 describe("adapter.root", function()
   async.it("recognises root", function()
-    assert.Not.Nil(adapter.root("./spec"))
+    assert.Not.Nil(adapter.root("./node-test-fixture"))
     assert.Nil(adapter.root(".."))
   end)
 end)

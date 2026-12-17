@@ -4,8 +4,8 @@ local util = require("neotest-nodejs.util")
 
 describe("adapter.is_test_file", function()
   async.it("matches node test files", function()
-    assert.True(adapter.is_test_file("./spec/tests/basic.test.ts"))
-    assert.True(adapter.is_test_file("./spec/tests/__tests__/some.test.ts"))
+    assert.True(adapter.is_test_file("./node-test-fixture/test/discovery.test.ts"))
+    assert.True(adapter.is_test_file("./node-test-fixture/tests/__tests__/some.test.ts"))
   end)
 
   async.it("does not match nil or plain js/ts files", function()
@@ -16,7 +16,7 @@ describe("adapter.is_test_file", function()
 
   async.it("matches all supported extensions", function()
     for _, extension in ipairs(util.getDefaultTestExtensions()) do
-      local path = "./spec/file." .. extension[1] .. "." .. extension[2]
+      local path = "./node-test-fixture/file." .. extension[1] .. "." .. extension[2]
       local result = adapter.is_test_file(path)
 
       if not result then
@@ -40,9 +40,9 @@ describe("adapter.is_test_file", function()
     })
 
     assert.False(_adapter.is_test_file(nil))
-    assert.False(_adapter.is_test_file("./spec/tests/basic.test.ts"))
-    assert.False(_adapter.is_test_file("./spec/tests/__tests__/some.test.ts"))
-    assert.False(_adapter.is_test_file("./spec/tests/test.test.ts"))
-    assert.True(_adapter.is_test_file("./spec/test.testy.js"))
+    assert.False(_adapter.is_test_file("./node-test-fixture/test/discovery.test.ts"))
+    assert.False(_adapter.is_test_file("./node-test-fixture/tests/__tests__/some.test.ts"))
+    assert.False(_adapter.is_test_file("./node-test-fixture/tests/test.test.ts"))
+    assert.True(_adapter.is_test_file("./node-test-fixture/test.testy.js"))
   end)
 end)
