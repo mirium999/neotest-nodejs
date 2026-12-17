@@ -1,0 +1,39 @@
+#!/bin/bash
+set -euo pipefail
+
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+
+# Give LuaLS a workspace containing only the production files covered by this check.
+workspace="$scratch/workspace"
+mkdir -p "$workspace/lua/neotest-nodejs"
+cp lua/neotest-nodejs/{init,node-util,util,compat}.lua "$workspace/lua/neotest-nodejs/"
+
+nvim_runtime=$(nvim --headless --noplugin -u NONE -l /dev/stdin <<'LUA'
+io.write(vim.env.VIMRUNTIME)
+LUA
+)
+pack_root="${XDG_DATA_HOME:-$HOME/.local/share}/nvim/site/pack/core/opt"
+luals=$(realpath "$(command -v lua-language-server)")
+# Neovim 0.10's runtime annotations do not include the luv API.
+luv_library="$(dirname "$luals")/../meta/3rd/luv/library"
+for library in "$nvim_runtime/lua/vim" "$pack_root/neotest/lua" "$pack_root/nvim-nio/lua" "$luv_library"; do
+  if [[ ! -d "$library" ]]; then
+    echo "Missing LuaLS library: $library" >&2
+    exit 1
+  fi
+done
+
+jq -n --arg runtime "$nvim_runtime/lua" \
+  --arg neotest "$pack_root/neotest/lua" --arg nio "$pack_root/nvim-nio/lua" \
+  --arg luv "$luv_library" '
+  {
+    runtime: {version: "LuaJIT", path: ["lua/?.lua", "lua/?/init.lua", "?.lua", "?/init.lua"]},
+    workspace: {checkThirdParty: false, library: [$runtime, $neotest, $nio, $luv]},
+    diagnostics: {groupFileStatus: {"type-check": "Any"}}
+  }
+' > "$scratch/luals.json"
+
+cd "$workspace"
+"$luals" --check="$workspace" --configpath="$scratch/luals.json" \
+  --logpath="$scratch/log" --checklevel=Warning

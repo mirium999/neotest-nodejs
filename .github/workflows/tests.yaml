@@ -26,8 +26,9 @@ jobs:
           PROFILE: ${{ matrix.profile }}
         run: |
           jq -er --arg profile "$PROFILE" '
+            .luals as $luals |
             (.profiles[$profile] // error("Unknown CI profile")) |
-            "neovim=\(.neovim)\ntree_sitter_cli=\(.tree_sitter_cli)"
+            "neovim=\(.neovim)\ntree_sitter_cli=\(.tree_sitter_cli)\nluals=\($luals)"
           ' .github/ci-versions.json >> "$GITHUB_OUTPUT"
       - name: Cache
         uses: actions/cache@v4
@@ -87,6 +88,18 @@ jobs:
             .profiles[$profile].nvim_treesitter.commit
           ' .github/ci-versions.json)
           install_plugin nvim-treesitter nvim-treesitter/nvim-treesitter "$treesitter_commit"
+      - name: Install LuaLS
+        env:
+          LUALS_VERSION: ${{ steps.versions.outputs.luals }}
+        run: |
+          install_dir="$RUNNER_TEMP/luals"
+          mkdir -p "$install_dir"
+          curl -fsSL --retry 3 \
+            "https://github.com/LuaLS/lua-language-server/releases/download/$LUALS_VERSION/lua-language-server-$LUALS_VERSION-linux-x64.tar.gz" \
+            | tar -xz -C "$install_dir"
+          echo "$install_dir/bin" >> "$GITHUB_PATH"
+      - name: Check adapter types
+        run: ./scripts/typecheck
       - name: Install and verify Tree-sitter parsers
         run: |
           nvim --headless --noplugin -u NONE -l /dev/stdin <<'LUA'

@@ -1,4 +1,5 @@
 {
+  "luals": "3.19.2",
   "profiles": {
     "legacy": {
       "neovim": "v0.10.0",
