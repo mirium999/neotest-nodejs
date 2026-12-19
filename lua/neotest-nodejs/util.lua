@@ -253,7 +253,9 @@ end
 
 function M.escapeTestPattern(s)
   return (
-    s:gsub("%(", "%\\(")
+    s:gsub("\\", "\\\\")
+      :gsub("[.{}|]", "\\%0")
+      :gsub("%(", "%\\(")
       :gsub("%)", "%\\)")
       :gsub("%]", "%\\]")
       :gsub("%[", "%\\[")

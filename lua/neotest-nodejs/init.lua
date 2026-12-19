@@ -294,34 +294,60 @@ local function parsed_output_to_results(data, consoleOut, target_file)
   return parsed_node_events_to_results(read_node_test_events(data), consoleOut, target_file)
 end
 
+---@class neotest-nodejs.RunTarget
+---@field file string
+---@field name_pattern string
+
+---@param tree neotest.Tree
+---@return neotest-nodejs.RunTarget?
+local function run_target(tree)
+  local position = tree:data()
+  if position.type == types.PositionType.dir then
+    -- Neotest delegates a directory run to the file positions it discovered.
+    return
+  elseif position.type == types.PositionType.file then
+    return { file = position.path, name_pattern = ".*" }
+  end
+
+  local target = tree
+  for parent in tree:iter_parents() do
+    if parent:data().type == types.PositionType.test then
+      -- A test callback has to run before Node can see any of its subtests.
+      target = parent
+    end
+  end
+  if target ~= tree then
+    lib.notify(
+      ('Running "%s" and its subtests for "%s"'):format(target:data().name, position.name),
+      vim.log.levels.INFO
+    )
+  end
+
+  local names = { target:data().name }
+  for parent in target:iter_parents() do
+    local ancestor = parent:data()
+    if ancestor.type == types.PositionType.file then
+      break
+    end
+    table.insert(names, 1, ancestor.name)
+  end
+
+  -- Matching the suite itself runs its children, including dynamically named tests.
+  return {
+    file = position.path,
+    name_pattern = "^" .. util.escapeTestPattern(table.concat(names, " ")) .. "$",
+  }
+end
+
 ---@param args neotest-nodejs.RunArgs
 ---@return neotest.RunSpec | nil
 local function build_spec(adapter_config, args)
-  local tree = args.tree
-
-  if not tree then
+  local target = args.tree and run_target(args.tree)
+  if not target then
     return
   end
 
-  local pos = tree:data()
-  local testNamePattern = ".*"
-
-  if pos.type == types.PositionType.test or pos.type == types.PositionType.namespace then
-    local testName = pos.id
-
-    testName, _ = testName:sub(pos.id:find("::") + 2):gsub("::", " ")
-    testNamePattern = util.escapeTestPattern(testName)
-
-    testNamePattern = "^" .. testNamePattern
-
-    -- Node's test name pattern matches against the full test name so if we added
-    -- '$' to a namespace position it would never match any tests
-    if pos.type == types.PositionType.test then
-      testNamePattern = testNamePattern .. "$"
-    end
-  end
-
-  local binary = args.nodeCommand or adapter_config.getNodeCommand(pos.path)
+  local binary = args.nodeCommand or adapter_config.getNodeCommand(target.file)
   local command = vim.split(binary, "%s+")
 
   ---@type string
@@ -330,7 +356,7 @@ local function build_spec(adapter_config, args)
   local nodeArgsContext = {
     reporterPath = reporter_path,
     resultsPath = results_path,
-    testNamePattern = testNamePattern,
+    testNamePattern = target.name_pattern,
   }
 
   local options = adapter_config.getNodeArguments(
@@ -359,9 +385,9 @@ local function build_spec(adapter_config, args)
     )
   end
 
-  table.insert(command, vim.fs.normalize(pos.path))
+  table.insert(command, vim.fs.normalize(target.file))
 
-  local cwd = adapter_config.getCwd(pos.path)
+  local cwd = adapter_config.getCwd(target.file)
 
   -- Creating empty file for streaming results
   lib.files.write(results_path, "")
@@ -372,7 +398,7 @@ local function build_spec(adapter_config, args)
     cwd = cwd,
     context = {
       results_path = results_path,
-      file = pos.path,
+      file = target.file,
       stop_stream = stop_stream,
     },
     stream = function()
@@ -383,7 +409,7 @@ local function build_spec(adapter_config, args)
           return {}
         end
 
-        return parsed_output_to_results(new_results, nil, pos.path)
+        return parsed_output_to_results(new_results, nil, target.file)
       end
     end,
     strategy = adapter_config.getStrategyConfig(
@@ -411,7 +437,20 @@ local function results(spec, result, tree)
     return {}
   end
 
-  return parsed_output_to_results(data, result.output, spec.context.file)
+  local parsed = parsed_output_to_results(data, result.output, spec.context.file)
+  if result.code == 0 then
+    local position = tree:data()
+    if position.type == types.PositionType.test and not parsed[position.id] then
+      local message = ('Node.js did not report a result for "%s"'):format(position.name)
+      parsed[position.id] = {
+        status = ResultStatus.failed,
+        short = message,
+        output = result.output,
+        errors = { { message = message } },
+      }
+    end
+  end
+  return parsed
 end
 
 ---@generic T
