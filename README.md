@@ -130,7 +130,10 @@ require("neotest-nodejs")({
 ```
 
 Test discovery resolves static imports and CommonJS requires from `node:test`,
-including aliases, and direct `t.test()` calls in a test callback. Use a
+including aliases, and direct `t.test()` calls in a test callback. Select the
+parent test or a containing suite to run discovered subtests.
+
+Use a
 non-empty string literal or a template literal without substitutions for a test
 to appear as a selectable position. Tests with computed names, including
 children of a suite with a computed name, remain runnable at file scope.

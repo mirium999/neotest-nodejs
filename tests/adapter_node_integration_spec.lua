@@ -70,6 +70,14 @@ describe("adapter integration with node:test", function()
     run_fixture("calculator.test.js", name, { [name] = ResultStatus.passed })
   end)
 
+  nio.tests.it("reports discovered subtests when running their parent test", function()
+    run_fixture("commonjs.test.cjs", "parent", {
+      ["parent"] = ResultStatus.passed,
+      ["parent::child"] = ResultStatus.skipped,
+      ["parent::child::grandchild"] = ResultStatus.skipped,
+    })
+  end)
+
   nio.tests.it("reports a skipped test at its discovered position", function()
     local name = "calculator::skipped example"
     run_fixture("calculator.test.js", name, { [name] = ResultStatus.skipped })
