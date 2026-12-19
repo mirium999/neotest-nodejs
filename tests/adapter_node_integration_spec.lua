@@ -1,7 +1,8 @@
 local nio = require("nio")
 local lib = require("neotest.lib")
 local adapter = require("neotest-nodejs")()
-local ResultStatus = require("neotest.types").ResultStatus
+local types = require("neotest.types")
+local ResultStatus = types.ResultStatus
 
 require("neotest-nodejs.test-utils").prepare_vim_treesitter()
 
@@ -10,12 +11,12 @@ local run_process = nio.wrap(function(command, opts, callback)
 end, 3)
 
 describe("adapter integration with node:test", function()
-  local function run_fixture(filename, selection, expected)
+  local function run_fixture(filename, selection, expected, extra_args)
     local path = vim.fn.fnamemodify("node-test-fixture/test/" .. filename, ":p")
     local discovered = assert(adapter.discover_positions(path))
     local tree = selection and assert(discovered:get_key(path .. "::" .. selection)) or discovered
 
-    local spec = assert(adapter.build_spec({ tree = tree }))
+    local spec = assert(adapter.build_spec({ tree = tree, extra_args = extra_args }))
     nio.scheduler()
     local started, process = pcall(run_process, spec.command, {
       cwd = spec.cwd,
@@ -50,6 +51,7 @@ describe("adapter integration with node:test", function()
       actual_by_id[id] = result.status
     end
     assert.are.same(expected_by_id, actual_by_id, process.stdout)
+    return results
   end
 
   nio.tests.it("runs every test in a file", function()
@@ -94,5 +96,83 @@ describe("adapter integration with node:test", function()
       [skipped] = ResultStatus.skipped,
       [todo] = ResultStatus.skipped,
     })
+  end)
+
+  nio.tests.it(
+    "selects a literal name containing the position delimiter and regex characters",
+    function()
+      local selected = "match::literal:: .{x}|\\name"
+      run_fixture("selection.test.js", selected, { [selected] = ResultStatus.passed })
+    end
+  )
+
+  nio.tests.it("distinguishes suites with common prefixes", function()
+    run_fixture("selection.test.js", "match", {
+      ["match::same"] = ResultStatus.passed,
+      ["match::literal:: .{x}|\\name"] = ResultStatus.passed,
+    })
+  end)
+
+  nio.tests.it("uses the suite name to select between tests with the same name", function()
+    run_fixture("selection.test.js", "match::same", { ["match::same"] = ResultStatus.passed })
+  end)
+
+  for _, selected in ipairs({ "parent::child", "parent::child::grandchild" }) do
+    nio.tests.it("runs the containing test when selecting " .. selected, function()
+      run_fixture("selection.test.js", selected, {
+        ["parent"] = ResultStatus.passed,
+        ["parent::child"] = ResultStatus.passed,
+        ["parent::child::grandchild"] = ResultStatus.passed,
+        ["parent::sibling"] = ResultStatus.passed,
+      })
+    end)
+  end
+
+  nio.tests.it("reports a missing selected result even when Node exits successfully", function()
+    local selected = "match::same"
+    local results = run_fixture(
+      "selection.test.js",
+      selected,
+      { [selected] = ResultStatus.failed },
+      { "--test-skip-pattern=^match same$" }
+    )
+    local _, result = next(results)
+    assert.matches("Node.js did not report a result", result.short, 1, true)
+  end)
+
+  nio.tests.it("runs only the file positions Neotest included in a directory", function()
+    local directory = vim.fn.fnamemodify("node-test-fixture/test", ":p"):gsub("/$", "")
+    local top_level = directory .. "/top-level.test.js"
+    local calculator = directory .. "/calculator.test.js"
+    local tree = types.Tree.from_list({
+      { id = directory, path = directory, type = "dir", name = "test" },
+      assert(adapter.discover_positions(top_level)):to_list(),
+      assert(adapter.discover_positions(calculator)):to_list(),
+    }, function(position)
+      return position.id
+    end)
+
+    local runner = require("neotest.client.runner")(require("neotest.client.strategies")())
+    local results = runner:run_tree(
+      tree,
+      { concurrent = false },
+      adapter.name,
+      adapter,
+      function() end
+    )
+    assert.are.equal(
+      ResultStatus.passed,
+      results[top_level .. "::top-level node:test works"].status
+    )
+    assert.are.equal(
+      ResultStatus.passed,
+      results[calculator .. "::calculator::add::adds positive numbers"].status
+    )
+    for id in pairs(results) do
+      assert.is_true(
+        id == directory or vim.startswith(id, top_level) or vim.startswith(id, calculator),
+        "Unexpected result: " .. id
+      )
+    end
   end)
 end)
