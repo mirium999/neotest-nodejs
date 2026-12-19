@@ -22,7 +22,7 @@ describe("adapter.build_spec", function()
 
   async.it("builds command for file test", function()
     local adapter = require("neotest-nodejs")({ nodeCommand = "node" })
-    local path = "./spec/tests/basic.test.ts"
+    local path = "./node-test-fixture/test/calculator.test.js"
     local positions = adapter.discover_positions(path):to_list()
     local tree = Tree.from_list(positions, function(pos)
       return pos.id
@@ -49,7 +49,7 @@ describe("adapter.build_spec", function()
 
   async.it("builds command for namespace", function()
     local adapter = require("neotest-nodejs")({ nodeCommand = "node" })
-    local path = "./spec/tests/basic.test.ts"
+    local path = "./node-test-fixture/test/calculator.test.js"
     local positions = adapter.discover_positions(path):to_list()
     local tree = Tree.from_list(positions, function(pos)
       return pos.id
@@ -62,7 +62,7 @@ describe("adapter.build_spec", function()
     assert.is.truthy(command)
     assert.contains(command, "node")
     assert.contains(command, "--test")
-    assert.contains(command, "--test-name-pattern=^describe text")
+    assert.contains(command, "--test-name-pattern=^calculator")
     assert.contains(command, vim.fs.normalize(path))
 
     assert.are.same(spec.context.file, path)
@@ -73,7 +73,7 @@ describe("adapter.build_spec", function()
 
   async.it("builds command for nested namespace", function()
     local adapter = require("neotest-nodejs")({ nodeCommand = "node" })
-    local path = "./spec/tests/nestedDescribe.test.ts"
+    local path = "./node-test-fixture/test/commonjs.test.cjs"
     local positions = adapter.discover_positions(path):to_list()
 
     local tree = Tree.from_list(positions, function(pos)
@@ -99,7 +99,7 @@ describe("adapter.build_spec", function()
 
   async.it("builds correct command for test name with '", function()
     local adapter = require("neotest-nodejs")({ nodeCommand = "node" })
-    local path = "./spec/tests/nestedDescribe.test.ts"
+    local path = "./node-test-fixture/test/commonjs.test.cjs"
     local positions = adapter.discover_positions(path):to_list()
 
     local tree = Tree.from_list(positions, function(pos)
@@ -125,45 +125,11 @@ describe("adapter.build_spec", function()
     assert.stub(vim.notify).was_not_called()
   end)
 
-  describe("parameterized test names", function()
-    before_each(function()
-      -- Mock neotest process run; these tests only inspect command construction.
-      stub(require("neotest.lib").process, "run")
-    end)
-
-    after_each(function()
-      require("neotest.lib").process.run:revert()
-    end)
-
-    for index, test_data in ipairs({
-      { expected_name = "^describe text test with percent .*$" },
-      {
-        expected_name = "^describe text test with all of the parameters .* .* .* .* .* .* .* .* .* .* .* .* .* .* .* .* .* .*$",
-      },
-      { expected_name = "^describe text test with .*$" },
-      { expected_name = "^describe text test with .* and .*$" },
-      { expected_name = "^describe text test with .*$" },
-      { expected_name = "^describe text test with .* and \\(parenthesis\\)$" },
-    }) do
-      async.it("builds command with correct test name pattern " .. index, function()
-        local adapter = require("neotest-nodejs")({ nodeCommand = "node" })
-        local positions = adapter.discover_positions("./spec/tests/parameterized.test.ts"):to_list()
-        local tree = Tree.from_list(positions, function(pos)
-          return pos.id
-        end)
-
-        local spec = adapter.build_spec({ tree = tree:children()[1]:children()[index] })
-
-        assert.contains(spec.command, "--test-name-pattern=" .. test_data.expected_name)
-        assert.stub(vim.notify).was_not_called()
-      end)
-    end
-  end)
-
   async.it("builds command for file test with extra arguments", function()
     local adapter = require("neotest-nodejs")({ nodeCommand = "node" })
-    local path = "./spec/tests/basic.test.ts"
-    local positions = adapter.discover_positions("./spec/tests/basic.test.ts"):to_list()
+    local path = "./node-test-fixture/test/calculator.test.js"
+    local positions =
+      adapter.discover_positions("./node-test-fixture/test/calculator.test.js"):to_list()
     local tree = Tree.from_list(positions, function(pos)
       return pos.id
     end)
@@ -191,8 +157,9 @@ describe("adapter.build_spec", function()
 
   async.it("builds command for file test without extra arguments if not a list", function()
     local adapter = require("neotest-nodejs")({ nodeCommand = "node" })
-    local path = "./spec/tests/basic.test.ts"
-    local positions = adapter.discover_positions("./spec/tests/basic.test.ts"):to_list()
+    local path = "./node-test-fixture/test/calculator.test.js"
+    local positions =
+      adapter.discover_positions("./node-test-fixture/test/calculator.test.js"):to_list()
     local tree = Tree.from_list(positions, function(pos)
       return pos.id
     end)
@@ -222,7 +189,7 @@ describe("adapter.build_spec", function()
 
   async.it("builds command for file test with nodeCommand arg", function()
     local adapter = require("neotest-nodejs")({ nodeCommand = "node" })
-    local path = "./spec/tests/basic.test.ts"
+    local path = "./node-test-fixture/test/calculator.test.js"
     local positions = adapter.discover_positions(path):to_list()
     local tree = Tree.from_list(positions, function(pos)
       return pos.id
@@ -256,7 +223,7 @@ describe("adapter.build_spec", function()
       end,
     })
 
-    local path = "./spec/tests/basic.test.ts"
+    local path = "./node-test-fixture/test/calculator.test.js"
     local positions = adapter.discover_positions(path):to_list()
     local tree = Tree.from_list(positions, function(pos)
       return pos.id
@@ -291,7 +258,7 @@ describe("adapter.build_spec", function()
       end,
     })
 
-    local path = "./spec/tests/basic.test.ts"
+    local path = "./node-test-fixture/test/calculator.test.js"
     local positions = adapter.discover_positions(path):to_list()
     local tree = Tree.from_list(positions, function(pos)
       return pos.id
@@ -328,7 +295,7 @@ describe("adapter.build_spec", function()
       end,
     })
 
-    local path = "./spec/tests/basic.test.ts"
+    local path = "./node-test-fixture/test/calculator.test.js"
     local positions = default_adapter.discover_positions(path):to_list()
     local tree = Tree.from_list(positions, function(pos)
       return pos.id
@@ -353,7 +320,7 @@ describe("adapter.build_spec", function()
       end,
     })
 
-    local path = "./spec/tests/basic.test.ts"
+    local path = "./node-test-fixture/test/calculator.test.js"
     local positions = adapter.discover_positions(path):to_list()
     local tree = Tree.from_list(positions, function(pos)
       return pos.id
@@ -387,7 +354,7 @@ describe("adapter.build_spec", function()
       env = { override = "override", adapter_override = true },
     })
 
-    local path = "./spec/tests/basic.test.ts"
+    local path = "./node-test-fixture/test/calculator.test.js"
     local positions = adapter.discover_positions(path):to_list()
     local tree = Tree.from_list(positions, function(pos)
       return pos.id

@@ -129,6 +129,14 @@ require("neotest-nodejs")({
 })
 ```
 
-Runtime-expanded parameterized test discovery is intentionally not implemented.
-Source-level `test.each` / `describe.each` positions are still discovered and
-use a broader test-name pattern when run.
+Test discovery resolves static imports and CommonJS requires from `node:test`,
+including aliases, and direct `t.test()` calls in a test callback. Select the
+parent test or a containing suite to run discovered subtests.
+
+Use a
+non-empty string literal or a template literal without substitutions for a test
+to appear as a selectable position. Tests with computed names, including
+children of a suite with a computed name, remain runnable at file scope.
+When a loop generates tests, discovery represents each statically named call
+site once. Indirect callbacks, reassignment, and arbitrary wrappers are
+outside the supported static binding analysis.

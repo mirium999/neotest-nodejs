@@ -7,7 +7,7 @@ trap 'rm -rf "$scratch"' EXIT
 # Give LuaLS a workspace containing only the production files covered by this check.
 workspace="$scratch/workspace"
 mkdir -p "$workspace/lua/neotest-nodejs"
-cp lua/neotest-nodejs/{init,node-util,util,compat}.lua "$workspace/lua/neotest-nodejs/"
+cp lua/neotest-nodejs/{init,node-util,util,compat,discovery}.lua "$workspace/lua/neotest-nodejs/"
 
 nvim_runtime=$(nvim --headless --noplugin -u NONE -l /dev/stdin <<'LUA'
 io.write(vim.env.VIMRUNTIME)
