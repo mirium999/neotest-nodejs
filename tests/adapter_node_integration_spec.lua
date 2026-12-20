@@ -95,4 +95,77 @@ describe("adapter integration with node:test", function()
       [todo] = ResultStatus.skipped,
     })
   end)
+
+  nio.tests.it(
+    "selects a literal name containing the position delimiter and regex characters",
+    function()
+      local selected = "match::literal:: .{x}|\\name"
+      run_fixture("selection.test.js", selected, { [selected] = ResultStatus.passed })
+    end
+  )
+
+  nio.tests.it("distinguishes suites with common prefixes", function()
+    run_fixture("selection.test.js", "match", {
+      ["match::same"] = ResultStatus.passed,
+      ["match::literal:: .{x}|\\name"] = ResultStatus.passed,
+    })
+  end)
+
+  nio.tests.it("uses the suite name to select between tests with the same name", function()
+    run_fixture("selection.test.js", "match::same", { ["match::same"] = ResultStatus.passed })
+  end)
+
+  nio.tests.it("runs only the file positions Neotest included in a directory", function()
+    local project = vim.fs.normalize(vim.fn.fnamemodify("node-test-fixture", ":p"))
+    local directory = project .. "/test"
+    local top_level = directory .. "/top-level.test.js"
+    local calculator = directory .. "/calculator.test.js"
+    local included_files = { [top_level] = true, [calculator] = true }
+    local completed = nio.control.future()
+    local neotest = require("neotest")
+    neotest.setup({
+      adapters = {
+        require("neotest-nodejs")({
+          isTestFile = function(path)
+            return included_files[path] == true
+          end,
+        }),
+      },
+      consumers = {
+        integration = function(client)
+          client.listeners.results = function(_, run_results, partial)
+            if not partial then
+              completed.set(run_results)
+            end
+          end
+        end,
+      },
+    })
+
+    local previous_dir = nio.fn.chdir(project)
+    local ok, err = pcall(neotest.run.run, { directory, concurrent = false })
+    nio.fn.chdir(previous_dir)
+    assert.is_true(ok, tostring(err))
+    local results = nio.first({
+      completed.wait,
+      function()
+        nio.sleep(5000)
+        error("Neotest did not report final directory results")
+      end,
+    })
+    assert.are.equal(
+      ResultStatus.passed,
+      results[top_level .. "::top-level node:test works"].status
+    )
+    assert.are.equal(
+      ResultStatus.passed,
+      results[calculator .. "::calculator::add::adds positive numbers"].status
+    )
+    for id in pairs(results) do
+      assert.is_true(
+        id == directory or vim.startswith(id, top_level) or vim.startswith(id, calculator),
+        "Unexpected result: " .. id
+      )
+    end
+  end)
 end)
