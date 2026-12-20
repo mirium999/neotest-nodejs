@@ -115,6 +115,17 @@ describe("adapter integration with node:test", function()
     run_fixture("selection.test.js", "match::same", { ["match::same"] = ResultStatus.passed })
   end)
 
+  for _, selected in ipairs({ "parent::child", "parent::child::grandchild" }) do
+    nio.tests.it("runs the containing test when selecting " .. selected, function()
+      run_fixture("selection.test.js", selected, {
+        ["parent"] = ResultStatus.passed,
+        ["parent::child"] = ResultStatus.passed,
+        ["parent::child::grandchild"] = ResultStatus.passed,
+        ["parent::sibling"] = ResultStatus.passed,
+      })
+    end)
+  end
+
   nio.tests.it("runs only the file positions Neotest included in a directory", function()
     local project = vim.fs.normalize(vim.fn.fnamemodify("node-test-fixture", ":p"))
     local directory = project .. "/test"

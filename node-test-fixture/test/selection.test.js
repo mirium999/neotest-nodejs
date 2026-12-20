@@ -8,3 +8,12 @@ suite('match', () => {
 suite('match extra', () => {
   test('same', () => {});
 });
+
+test('parent', async (t) => {
+  await t.test('child', async (sub) => {
+    await sub.test('grandchild', () => {});
+  });
+  await t.test('sibling', () => {});
+});
+
+test('other parent', () => {});

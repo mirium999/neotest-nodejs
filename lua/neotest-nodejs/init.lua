@@ -309,8 +309,22 @@ local function run_target(tree)
     return { file = position.path, name_pattern = ".*" }
   end
 
-  local names = { position.name }
+  local target = tree
   for parent in tree:iter_parents() do
+    if parent:data().type == types.PositionType.test then
+      -- A test callback has to run before Node can see any of its subtests.
+      target = parent
+    end
+  end
+  if target ~= tree then
+    lib.notify(
+      ('Running "%s" and its subtests for "%s"'):format(target:data().name, position.name),
+      vim.log.levels.INFO
+    )
+  end
+
+  local names = { target:data().name }
+  for parent in target:iter_parents() do
     local ancestor = parent:data()
     if ancestor.type == types.PositionType.file then
       break

@@ -130,8 +130,9 @@ require("neotest-nodejs")({
 ```
 
 Test discovery resolves static imports and CommonJS requires from `node:test`,
-including aliases, and direct `t.test()` calls in a test callback. Select the
-parent test or a containing suite to run discovered subtests.
+including aliases, and direct `t.test()` calls in a test callback. Selecting a
+subtest runs its outermost containing test, including sibling subtests.
+Neotest shows a notification when it expands the selection.
 
 Use a non-empty string literal or a template literal without substitutions for a test
 to appear as a selectable position. Tests with computed names, including
