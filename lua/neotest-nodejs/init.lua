@@ -437,7 +437,20 @@ local function results(spec, result, tree)
     return {}
   end
 
-  return parsed_output_to_results(data, result.output, spec.context.file)
+  local parsed = parsed_output_to_results(data, result.output, spec.context.file)
+  if result.code == 0 then
+    local position = tree:data()
+    if position.type == types.PositionType.test and not parsed[position.id] then
+      local message = ('Node.js did not report a result for "%s"'):format(position.name)
+      parsed[position.id] = {
+        status = ResultStatus.failed,
+        short = message,
+        output = result.output,
+        errors = { { message = message } },
+      }
+    end
+  end
+  return parsed
 end
 
 ---@generic T

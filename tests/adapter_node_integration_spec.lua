@@ -10,12 +10,12 @@ local run_process = nio.wrap(function(command, opts, callback)
 end, 3)
 
 describe("adapter integration with node:test", function()
-  local function run_fixture(filename, selection, expected)
+  local function run_fixture(filename, selection, expected, extra_args)
     local path = vim.fn.fnamemodify("node-test-fixture/test/" .. filename, ":p")
     local discovered = assert(adapter.discover_positions(path))
     local tree = selection and assert(discovered:get_key(path .. "::" .. selection)) or discovered
 
-    local spec = assert(adapter.build_spec({ tree = tree }))
+    local spec = assert(adapter.build_spec({ tree = tree, extra_args = extra_args }))
     nio.scheduler()
     local started, process = pcall(run_process, spec.command, {
       cwd = spec.cwd,
@@ -50,6 +50,7 @@ describe("adapter integration with node:test", function()
       actual_by_id[id] = result.status
     end
     assert.are.same(expected_by_id, actual_by_id, process.stdout)
+    return results
   end
 
   nio.tests.it("runs every test in a file", function()
@@ -125,6 +126,18 @@ describe("adapter integration with node:test", function()
       })
     end)
   end
+
+  nio.tests.it("reports a missing selected result even when Node exits successfully", function()
+    local selected = "match::same"
+    local results = run_fixture(
+      "selection.test.js",
+      selected,
+      { [selected] = ResultStatus.failed },
+      { "--test-skip-pattern=^match same$" }
+    )
+    local _, result = next(results)
+    assert.matches("Node.js did not report a result", result.short, 1, true)
+  end)
 
   nio.tests.it("runs only the file positions Neotest included in a directory", function()
     local project = vim.fs.normalize(vim.fn.fnamemodify("node-test-fixture", ":p"))
