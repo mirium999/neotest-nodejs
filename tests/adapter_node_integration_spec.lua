@@ -10,12 +10,13 @@ local run_process = nio.wrap(function(command, opts, callback)
 end, 3)
 
 describe("adapter integration with node:test", function()
-  local function run_fixture(filename, selection, expected, extra_args)
-    local path = vim.fn.fnamemodify("node-test-fixture/test/" .. filename, ":p")
+  local function run_fixture(filename, selection, expected, opts)
+    opts = opts or {}
+    local path = vim.fs.normalize(vim.fn.fnamemodify("node-test-fixture/test/" .. filename, ":p"))
     local discovered = assert(adapter.discover_positions(path))
     local tree = selection and assert(discovered:get_key(path .. "::" .. selection)) or discovered
 
-    local spec = assert(adapter.build_spec({ tree = tree, extra_args = extra_args }))
+    local spec = assert(adapter.build_spec({ tree = tree, extra_args = opts.extra_args }))
     nio.scheduler()
     local started, process = pcall(run_process, spec.command, {
       cwd = spec.cwd,
@@ -36,7 +37,7 @@ describe("adapter integration with node:test", function()
     os.remove(output_path)
     os.remove(spec.context.results_path)
 
-    assert.are.equal(0, process.code, process.stdout .. process.stderr)
+    assert.are.equal(opts.exit_code or 0, process.code, process.stdout .. process.stderr)
     assert.is_true(ok, tostring(results))
 
     local expected_by_id = {}
@@ -116,6 +117,15 @@ describe("adapter integration with node:test", function()
     run_fixture("selection.test.js", "match::same", { ["match::same"] = ResultStatus.passed })
   end)
 
+  nio.tests.it("keeps separate results when Node matches two tests by the same name", function()
+    for _, selected in ipairs({ "foo bar::baz", "foo::bar baz" }) do
+      run_fixture("../fixtures/colliding-filter-names.mjs", selected, {
+        ["foo bar::baz"] = ResultStatus.passed,
+        ["foo::bar baz"] = ResultStatus.failed,
+      }, { exit_code = 1 })
+    end
+  end)
+
   for _, selected in ipairs({ "parent::child", "parent::child::grandchild" }) do
     nio.tests.it("runs the containing test when selecting " .. selected, function()
       run_fixture("selection.test.js", selected, {
@@ -133,7 +143,7 @@ describe("adapter integration with node:test", function()
       "selection.test.js",
       selected,
       { [selected] = ResultStatus.failed },
-      { "--test-skip-pattern=^match same$" }
+      { extra_args = { "--test-skip-pattern=^match same$" } }
     )
     local _, result = next(results)
     assert.matches("Node.js did not report a result", result.short, 1, true)
