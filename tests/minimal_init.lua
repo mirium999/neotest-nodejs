@@ -1,4 +1,5 @@
-vim.opt.rtp:append(".")
+-- Keep the adapter on the runtimepath when a test changes the working directory.
+vim.opt.rtp:append(vim.fn.getcwd())
 
 -- Neovim 0.10 can leave .ts undetected when Neotest only supplies a filename.
 vim.filetype.add({ pattern = { [".*%.test%.ts"] = "typescript" } })

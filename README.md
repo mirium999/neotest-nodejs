@@ -130,13 +130,31 @@ require("neotest-nodejs")({
 ```
 
 Test discovery resolves static imports and CommonJS requires from `node:test`,
-including aliases, and direct `t.test()` calls in a test callback. Select the
-parent test or a containing suite to run discovered subtests.
+including aliases, and direct `t.test()` calls in a test callback. Selecting a
+subtest runs its outermost containing test, including sibling subtests.
+Neotest shows a notification when it expands the selection.
 
-Use a
-non-empty string literal or a template literal without substitutions for a test
+Use a non-empty string literal or a template literal without substitutions for a test
 to appear as a selectable position. Tests with computed names, including
 children of a suite with a computed name, remain runnable at file scope.
 When a loop generates tests, discovery represents each statically named call
 site once. Indirect callbacks, reassignment, and arbitrary wrappers are
 outside the supported static binding analysis.
+
+### Ambiguous test and suite names
+
+Node.js builds a test's full name by joining its ancestors and its own name
+with spaces. The adapter's Neotest position IDs join those parts with `::`.
+These two forms can collide in different ways within a file.
+
+| Names in the same file | Selection and results |
+| --- | --- |
+| Two `foo` suites each contain a test named `bar`. | Selecting either `bar` runs both tests. They share one position ID, so one result can overwrite the other, including a success overwriting a failure. |
+| Two `foo` suites contain different tests, such as `bar` and `baz`. | Selecting `bar` or `baz` can run just that test and report its own result. Selecting `foo` runs both suites. Both suite positions share the same aggregate status. |
+| Suite `foo bar` contains test `baz`, and suite `foo` contains test `bar baz`. | Both tests have the Node.js full name `foo bar baz`. Selecting either runs both. The adapter reports their results separately because their position IDs differ. |
+| Suite `foo::bar` contains test `baz`, and suite `foo` contains test `bar::baz`. | Node.js can select the names separately. Both positions share the ID suffix `foo::bar::baz`, so looking up the position or displaying its result can conflate the two. |
+
+Use unique suite and test names among siblings. For reliable single-test
+selection and result display, also choose names whose space-joined names and
+`::`-joined IDs are unique within the file.
+[Node.js name filtering](https://nodejs.org/docs/latest-v24.x/api/test.html#filtering-tests-by-name)
