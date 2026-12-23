@@ -347,6 +347,81 @@ describe("adapter.build_spec", function()
       .was_called_with("Node arguments must be a list, got 'string'", vim.log.levels.ERROR)
   end)
 
+  async.it("preserves argv boundaries and per-run executable precedence", function()
+    local path = "./node-test-fixture/test/calculator.test.js"
+    local configured = { "/configured/node binary", "--title=configured runner" }
+    local override = { "/another path/node", "--title=custom runner" }
+    local adapter = require("neotest-nodejs")({
+      nodeCommand = function(file_path)
+        assert.are.equal(path, file_path)
+        return configured
+      end,
+      nodeArguments = function(defaultArguments)
+        return vim.list_extend({ "--import", "/setup path/register.mjs" }, defaultArguments)
+      end,
+    })
+    local tree = assert(adapter.discover_positions(path))
+    local spec = assert(adapter.build_spec({
+      tree = tree,
+      nodeCommand = override,
+      extra_args = { "--test-reporter-destination=/output path/log" },
+    }))
+    assert.are.same(
+      { override[1], override[2], "--import", "/setup path/register.mjs" },
+      vim.list_slice(spec.command, 1, 4)
+    )
+    assert.are.equal(
+      "--test-reporter-destination=/output path/log",
+      spec.command[#spec.command - 1]
+    )
+    assert.are.equal(2, #override)
+    spec.context.stop_stream()
+
+    local default_spec = assert(adapter.build_spec({ tree = tree }))
+    assert.are.same(configured, vim.list_slice(default_spec.command, 1, 2))
+    assert.are.equal(2, #configured)
+    default_spec.context.stop_stream()
+  end)
+
+  async.it("accepts an executable string containing spaces", function()
+    local directory = vim.fn.tempname()
+    vim.fn.mkdir(directory)
+    local executable = directory .. "/node binary"
+    assert(require("neotest-nodejs.compat").uv.fs_symlink(vim.fn.exepath("node"), executable))
+    local adapter = require("neotest-nodejs")({ nodeCommand = executable })
+    local tree = assert(adapter.discover_positions("./node-test-fixture/test/calculator.test.js"))
+    local ok, spec = pcall(adapter.build_spec, { tree = tree })
+    require("nio").fn.delete(directory, "rf")
+
+    assert.is_true(ok, tostring(spec))
+    assert.are.equal(executable, spec.command[1])
+    assert.are.equal("--test", spec.command[2])
+    spec.context.stop_stream()
+  end)
+
+  async.it("reports non-string arguments and types of invalid extra_args", function()
+    local adapter = require("neotest-nodejs")({
+      nodeArguments = function()
+        return { 3 }
+      end,
+    })
+    local tree = assert(adapter.discover_positions("./node-test-fixture/test/calculator.test.js"))
+    local spec = assert(adapter.build_spec({ tree = tree, extra_args = "invalid" }))
+    assert.contains(spec.command, "--test")
+    assert
+      .stub(vim.notify)
+      .was_called_with("Node arguments must be strings, got 'number' at index 1", vim.log.levels.ERROR)
+    assert
+      .stub(vim.notify)
+      .was_called_with("Extra arguments must be a list, got 'string'", vim.log.levels.ERROR)
+    spec.context.stop_stream()
+
+    assert.is_nil(adapter.build_spec({ tree = tree, nodeCommand = {} }))
+    assert
+      .stub(vim.notify)
+      .was_called_with("Node command must start with a non-empty executable", vim.log.levels.ERROR)
+  end)
+
   async.it("builds command with custom binary override", function()
     local binary_override = function()
       return "mybinaryoverride"

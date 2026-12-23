@@ -50,16 +50,19 @@ require("neotest").setup({
 
 ### `nodeCommand`
 
-Type: `string | fun(path: string): string`
+Type: `string | string[] | fun(path: string): string | string[]`
 
-The command used to run tests. Defaults to `node`.
-
-Examples:
+The Node executable defaults to `node`. Use a list to specify the executable
+and its initial arguments as separate strings, including paths or arguments
+containing spaces. A string can name an executable by itself. Other strings
+are split on whitespace for compatibility with forms such as `"node --watch"`.
+Use `env` to set environment variables.
 
 ```lua
-nodeCommand = "node"
-nodeCommand = "NODE_OPTIONS='--import tsx' node"
+nodeCommand = { "/path with spaces/bin/node", "--import", "/path with spaces/setup.mjs" }
 ```
+
+A per-run `nodeCommand` overrides the adapter configuration.
 
 ### `nodeArguments`
 
@@ -70,7 +73,10 @@ fun(defaultArguments: string[], context: neotest-nodejs.NodeArgumentContext): st
 ```
 
 Override the arguments passed to Node. The test file path is appended
-automatically after these arguments.
+automatically after these arguments and any per-run `extra_args`. Each
+argument must be a string and is passed as a separate value. If the callback
+returns an invalid list, the adapter reports an error and uses the default
+arguments. Invalid `extra_args` are reported and skipped.
 
 The context table contains:
 
