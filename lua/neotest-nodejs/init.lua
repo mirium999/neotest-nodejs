@@ -14,8 +14,10 @@ local ResultStatus = types.ResultStatus
 ---@field resultsPath string
 ---@field testNamePattern string
 
+---@alias neotest-nodejs.NodeCommand string | string[]
+
 ---@class neotest.NodejsOptions
----@field nodeCommand? string | fun(path: string): string
+---@field nodeCommand? neotest-nodejs.NodeCommand | fun(path: string): neotest-nodejs.NodeCommand
 ---@field nodeArguments? fun(defaultArguments: string[], nodeArgsContext: neotest-nodejs.NodeArgumentContext): string[]
 ---@field env? table<string, string> | fun(specEnv: table<string, string>): table<string, string>
 ---@field cwd? string | fun(path: string): string?
@@ -23,7 +25,7 @@ local ResultStatus = types.ResultStatus
 ---@field isTestFile? async fun(file_path: string?): boolean
 
 ---@class neotest-nodejs.RunArgs : neotest.RunArgs
----@field nodeCommand? string
+---@field nodeCommand? neotest-nodejs.NodeCommand
 ---@field cwd? string
 
 local M = {}
@@ -359,6 +361,43 @@ local function run_target(tree)
   }
 end
 
+---@param value any
+---@return string? error_message
+local function argument_list_error(value)
+  if not compat.tbl_islist(value) then
+    return ("must be a list, got '%s'"):format(type(value))
+  end
+  for i, argument in ipairs(value) do
+    if type(argument) ~= "string" then
+      return ("must be strings, got '%s' at index %d"):format(type(argument), i)
+    end
+  end
+end
+
+---@async
+---@param value neotest-nodejs.NodeCommand
+---@return string[]?
+local function command_argv(value)
+  local argv = value
+  if type(value) == "string" then
+    if value:find("%s") and async.fn.executable(value) == 1 then
+      argv = { value }
+    else
+      argv = vim.split(value, "%s+", { trimempty = true })
+    end
+  end
+  local validation_error = argument_list_error(argv)
+  if not validation_error and (not argv[1] or argv[1] == "") then
+    validation_error = "must start with a non-empty executable"
+  end
+  if validation_error then
+    vim.notify("Node command " .. validation_error, vim.log.levels.ERROR)
+    return
+  end
+  ---@cast argv string[]
+  return vim.list_extend({}, argv)
+end
+
 ---@param args neotest-nodejs.RunArgs
 ---@return neotest.RunSpec | nil
 local function build_spec(adapter_config, args)
@@ -368,7 +407,10 @@ local function build_spec(adapter_config, args)
   end
 
   local binary = args.nodeCommand or adapter_config.getNodeCommand(target.file)
-  local command = vim.split(binary, "%s+")
+  local command = command_argv(binary)
+  if not command then
+    return
+  end
 
   ---@type string
   local results_path = async.fn.tempname() .. ".json"
@@ -384,25 +426,20 @@ local function build_spec(adapter_config, args)
     nodeArgsContext
   )
 
-  if compat.tbl_islist(options) then
-    vim.list_extend(command, options)
-  else
-    vim.notify(
-      ("Node arguments must be a list, got '%s'"):format(type(options)),
-      vim.log.levels.ERROR
-    )
-
-    -- Add the default arguments to allow neotest to run
-    vim.list_extend(command, node_util.getNodeDefaultArguments(nodeArgsContext))
+  local option_error = argument_list_error(options)
+  if option_error then
+    vim.notify("Node arguments " .. option_error, vim.log.levels.ERROR)
+    options = node_util.getNodeDefaultArguments(nodeArgsContext)
   end
+  vim.list_extend(command, options)
 
-  if compat.tbl_islist(args.extra_args) then
-    vim.list_extend(command, args.extra_args)
-  elseif args.extra_args then
-    vim.notify(
-      ("Extra arguments must be a list, got '%s'"):format(type(options)),
-      vim.log.levels.ERROR
-    )
+  if args.extra_args ~= nil then
+    local extra_error = argument_list_error(args.extra_args)
+    if extra_error then
+      vim.notify("Extra arguments " .. extra_error, vim.log.levels.ERROR)
+    else
+      vim.list_extend(command, args.extra_args)
+    end
   end
 
   local file_path = vim.fs.normalize(async.fn.fnamemodify(target.file, ":p"))
