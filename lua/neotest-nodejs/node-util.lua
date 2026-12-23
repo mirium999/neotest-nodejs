@@ -1,6 +1,6 @@
 local M = {}
 
-local util = require("neotest-nodejs.util")
+local test_extensions = { js = true, mjs = true, cjs = true, ts = true, mts = true, cts = true }
 
 ---@param path string
 ---@return string
@@ -29,7 +29,6 @@ function M.getNodeArguments(defaultArguments, context)
   return defaultArguments
 end
 
----@async
 ---@param file_path string?
 ---@return boolean
 function M.defaultIsTestFile(file_path)
@@ -37,7 +36,21 @@ function M.defaultIsTestFile(file_path)
     return false
   end
 
-  return util.defaultTestFileMatcher(file_path)
+  local path = "/" .. file_path:gsub("\\", "/")
+  local stem, extension = path:match("/([^/]+)%.([^/.]+)$")
+  if not stem or not test_extensions[extension] or stem:sub(1, 1) == "." then
+    return false
+  end
+
+  -- Node's default glob skips node_modules regardless of the file name.
+  if path:find("/node_modules/", 1, true) then
+    return false
+  end
+
+  return stem == "test"
+    or stem:match("^test%-") ~= nil
+    or stem:match("[._%-]test$") ~= nil
+    or path:find("/test/", 1, true) ~= nil
 end
 
 return M

@@ -30,6 +30,10 @@ describe("adapter.build_spec", function()
     local spec = adapter.build_spec({ tree = tree })
 
     assert.is.truthy(spec)
+    assert.are.equal(
+      vim.fs.normalize(vim.fn.fnamemodify("node-test-fixture", ":p")):gsub("/$", ""),
+      spec.cwd
+    )
     local command = spec.command
 
     assert.is.truthy(command)
@@ -39,7 +43,7 @@ describe("adapter.build_spec", function()
     assert.contains(command, "--test-reporter-destination=" .. spec.context.results_path)
     assert.contains(command, "--test-reporter-destination=stdout")
     assert.contains(command, "--test-name-pattern=.*")
-    assert.contains(command, vim.fs.normalize(path))
+    assert.contains(command, vim.fs.normalize(vim.fn.fnamemodify(path, ":p")))
 
     assert.are.same(spec.context.file, path)
     assert.is.truthy(vim.endswith(spec.context.results_path, ".json"))
@@ -63,7 +67,7 @@ describe("adapter.build_spec", function()
     assert.contains(command, "node")
     assert.contains(command, "--test")
     assert.contains(command, "--test-name-pattern=^calculator$")
-    assert.contains(command, vim.fs.normalize(path))
+    assert.contains(command, vim.fs.normalize(vim.fn.fnamemodify(path, ":p")))
 
     assert.are.same(spec.context.file, path)
     assert.is.truthy(vim.endswith(spec.context.results_path, ".json"))
@@ -89,7 +93,7 @@ describe("adapter.build_spec", function()
     assert.contains(command, "node")
     assert.contains(command, "--test")
     assert.contains(command, "--test-name-pattern=^outer middle inner$")
-    assert.contains(command, vim.fs.normalize(path))
+    assert.contains(command, vim.fs.normalize(vim.fn.fnamemodify(path, ":p")))
 
     assert.are.same(spec.context.file, path)
     assert.is.truthy(vim.endswith(spec.context.results_path, ".json"))
@@ -117,7 +121,7 @@ describe("adapter.build_spec", function()
     assert.contains(command, "node")
     assert.contains(command, "--test")
     assert.contains(command, "--test-name-pattern=^outer middle inner this has a \\'$")
-    assert.contains(command, vim.fs.normalize(path))
+    assert.contains(command, vim.fs.normalize(vim.fn.fnamemodify(path, ":p")))
 
     assert.are.same(spec.context.file, path)
     assert.is.truthy(vim.endswith(spec.context.results_path, ".json"))
@@ -147,7 +151,7 @@ describe("adapter.build_spec", function()
     assert.contains(command, "--test-name-pattern=.*")
     assert.contains(command, "--clearCache")
     assert.contains(command, "--updateSnapshot")
-    assert.contains(command, vim.fs.normalize(path))
+    assert.contains(command, vim.fs.normalize(vim.fn.fnamemodify(path, ":p")))
 
     assert.are.same(spec.context.file, path)
     assert.is.truthy(vim.endswith(spec.context.results_path, ".json"))
@@ -177,7 +181,7 @@ describe("adapter.build_spec", function()
     assert.contains(command, "--test-name-pattern=.*")
     assert._not.contains(command, "--clearCache")
     assert._not.contains(command, "--updateSnapshot")
-    assert.contains(command, vim.fs.normalize(path))
+    assert.contains(command, vim.fs.normalize(vim.fn.fnamemodify(path, ":p")))
 
     assert.are.same(spec.context.file, path)
     assert.is.truthy(vim.endswith(spec.context.results_path, ".json"))
@@ -203,7 +207,7 @@ describe("adapter.build_spec", function()
     assert.contains(command, "node")
     assert.contains(command, "--watch")
     assert.contains(command, "--test-name-pattern=.*")
-    assert.contains(command, vim.fs.normalize(path))
+    assert.contains(command, vim.fs.normalize(vim.fn.fnamemodify(path, ":p")))
 
     assert.are.same(spec.context.file, path)
     assert.is.truthy(vim.endswith(spec.context.results_path, ".json"))
@@ -238,7 +242,7 @@ describe("adapter.build_spec", function()
     assert.contains(command, "--test-name-pattern=.*")
     assert.contains(command, "--coverage")
     assert.contains(command, "--clearCache")
-    assert.contains(command, vim.fs.normalize(path))
+    assert.contains(command, vim.fs.normalize(vim.fn.fnamemodify(path, ":p")))
 
     assert.are.same(spec.context.file, path)
     assert.is.truthy(vim.endswith(spec.context.results_path, ".json"))
@@ -278,7 +282,7 @@ describe("adapter.build_spec", function()
     assert.contains(command, "--clearCache")
     assert.contains(command, "--useStderr")
     assert.contains(command, "--updateSnapshot")
-    assert.contains(command, vim.fs.normalize(path))
+    assert.contains(command, vim.fs.normalize(vim.fn.fnamemodify(path, ":p")))
 
     assert.are.same(spec.context.file, path)
     assert.is.truthy(vim.endswith(spec.context.results_path, ".json"))
@@ -333,7 +337,7 @@ describe("adapter.build_spec", function()
     assert.is.truthy(command)
     assert.contains(command, "node")
     assert.contains(command, "--test-name-pattern=.*")
-    assert.contains(command, vim.fs.normalize(path))
+    assert.contains(command, vim.fs.normalize(vim.fn.fnamemodify(path, ":p")))
 
     assert.are.same(spec.context.file, path)
     assert.is.truthy(vim.endswith(spec.context.results_path, ".json"))
@@ -341,6 +345,81 @@ describe("adapter.build_spec", function()
     assert
       .stub(vim.notify)
       .was_called_with("Node arguments must be a list, got 'string'", vim.log.levels.ERROR)
+  end)
+
+  async.it("preserves argv boundaries and per-run executable precedence", function()
+    local path = "./node-test-fixture/test/calculator.test.js"
+    local configured = { "/configured/node binary", "--title=configured runner" }
+    local override = { "/another path/node", "--title=custom runner" }
+    local adapter = require("neotest-nodejs")({
+      nodeCommand = function(file_path)
+        assert.are.equal(path, file_path)
+        return configured
+      end,
+      nodeArguments = function(defaultArguments)
+        return vim.list_extend({ "--import", "/setup path/register.mjs" }, defaultArguments)
+      end,
+    })
+    local tree = assert(adapter.discover_positions(path))
+    local spec = assert(adapter.build_spec({
+      tree = tree,
+      nodeCommand = override,
+      extra_args = { "--test-reporter-destination=/output path/log" },
+    }))
+    assert.are.same(
+      { override[1], override[2], "--import", "/setup path/register.mjs" },
+      vim.list_slice(spec.command, 1, 4)
+    )
+    assert.are.equal(
+      "--test-reporter-destination=/output path/log",
+      spec.command[#spec.command - 1]
+    )
+    assert.are.equal(2, #override)
+    spec.context.stop_stream()
+
+    local default_spec = assert(adapter.build_spec({ tree = tree }))
+    assert.are.same(configured, vim.list_slice(default_spec.command, 1, 2))
+    assert.are.equal(2, #configured)
+    default_spec.context.stop_stream()
+  end)
+
+  async.it("accepts an executable string containing spaces", function()
+    local directory = vim.fn.tempname()
+    vim.fn.mkdir(directory)
+    local executable = directory .. "/node binary"
+    assert(require("neotest-nodejs.compat").uv.fs_symlink(vim.fn.exepath("node"), executable))
+    local adapter = require("neotest-nodejs")({ nodeCommand = executable })
+    local tree = assert(adapter.discover_positions("./node-test-fixture/test/calculator.test.js"))
+    local ok, spec = pcall(adapter.build_spec, { tree = tree })
+    require("nio").fn.delete(directory, "rf")
+
+    assert.is_true(ok, tostring(spec))
+    assert.are.equal(executable, spec.command[1])
+    assert.are.equal("--test", spec.command[2])
+    spec.context.stop_stream()
+  end)
+
+  async.it("reports non-string arguments and types of invalid extra_args", function()
+    local adapter = require("neotest-nodejs")({
+      nodeArguments = function()
+        return { 3 }
+      end,
+    })
+    local tree = assert(adapter.discover_positions("./node-test-fixture/test/calculator.test.js"))
+    local spec = assert(adapter.build_spec({ tree = tree, extra_args = "invalid" }))
+    assert.contains(spec.command, "--test")
+    assert
+      .stub(vim.notify)
+      .was_called_with("Node arguments must be strings, got 'number' at index 1", vim.log.levels.ERROR)
+    assert
+      .stub(vim.notify)
+      .was_called_with("Extra arguments must be a list, got 'string'", vim.log.levels.ERROR)
+    spec.context.stop_stream()
+
+    assert.is_nil(adapter.build_spec({ tree = tree, nodeCommand = {} }))
+    assert
+      .stub(vim.notify)
+      .was_called_with("Node command must start with a non-empty executable", vim.log.levels.ERROR)
   end)
 
   async.it("builds command with custom binary override", function()
@@ -351,7 +430,7 @@ describe("adapter.build_spec", function()
     local adapter = require("neotest-nodejs")({
       nodeCommand = binary_override,
       nodeArguments = node_util.getNodeArguments,
-      env = { override = "override", adapter_override = true },
+      env = { shared = "adapter", adapter_override = "configured" },
     })
 
     local path = "./node-test-fixture/test/calculator.test.js"
@@ -359,7 +438,8 @@ describe("adapter.build_spec", function()
     local tree = Tree.from_list(positions, function(pos)
       return pos.id
     end)
-    local spec = adapter.build_spec({ nil, { env = { spec_override = true } }, tree = tree })
+    local spec =
+      adapter.build_spec({ env = { shared = "run", spec_override = "per-run" }, tree = tree })
 
     assert.is.truthy(spec)
 
@@ -368,16 +448,42 @@ describe("adapter.build_spec", function()
     assert.contains(command, binary_override())
     assert.contains(command, "--test")
     assert.contains(command, "--test-name-pattern=.*")
-    assert.contains(command, vim.fs.normalize(path))
+    assert.contains(command, vim.fs.normalize(vim.fn.fnamemodify(path, ":p")))
 
     assert.are.same(spec.context.file, path)
     assert.is.truthy(vim.endswith(spec.context.results_path, ".json"))
 
     assert.is.same(
       spec.env,
-      { override = "override", adapter_override = true, spec_override = true }
+      { shared = "run", adapter_override = "configured", spec_override = "per-run" }
     )
 
     assert.stub(vim.notify).was_not_called()
+  end)
+  async.it("passes cwd, executable and literal arguments into the DAP launch", function()
+    local path = "./node-test-fixture/test/calculator.test.js"
+    local cwd = vim.fn.getcwd()
+    local env = { SHARED = "per-run", RUN_ONLY = "value with spaces" }
+    local adapter = require("neotest-nodejs")({
+      nodeCommand = { "/path with spaces/node", "--title=debug runner" },
+      cwd = "/unused cwd",
+      env = function(spec_env)
+        assert.are.same(env, spec_env)
+        spec_env.RUN_ONLY = "callback mutation"
+        return { SHARED = "configured", DEFAULT_ONLY = "default value" }
+      end,
+    })
+    local tree = assert(adapter.discover_positions(path))
+    local spec = assert(adapter.build_spec({ tree = tree, strategy = "dap", cwd = cwd, env = env }))
+    assert.are.equal(cwd, spec.strategy.cwd)
+    assert.are.equal("/path with spaces/node", spec.strategy.runtimeExecutable)
+    assert.are.same(vim.list_slice(spec.command, 2), spec.strategy.args)
+    assert.are.equal("--title=debug runner", spec.strategy.args[1])
+    assert.are.same(
+      { SHARED = "per-run", RUN_ONLY = "value with spaces", DEFAULT_ONLY = "default value" },
+      spec.env
+    )
+    assert.are.equal("value with spaces", env.RUN_ONLY)
+    spec.context.stop_stream()
   end)
 end)

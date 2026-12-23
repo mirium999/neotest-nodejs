@@ -14,8 +14,10 @@ local ResultStatus = types.ResultStatus
 ---@field resultsPath string
 ---@field testNamePattern string
 
+---@alias neotest-nodejs.NodeCommand string | string[]
+
 ---@class neotest.NodejsOptions
----@field nodeCommand? string | fun(path: string): string
+---@field nodeCommand? neotest-nodejs.NodeCommand | fun(path: string): neotest-nodejs.NodeCommand
 ---@field nodeArguments? fun(defaultArguments: string[], nodeArgsContext: neotest-nodejs.NodeArgumentContext): string[]
 ---@field env? table<string, string> | fun(specEnv: table<string, string>): table<string, string>
 ---@field cwd? string | fun(path: string): string?
@@ -23,26 +25,55 @@ local ResultStatus = types.ResultStatus
 ---@field isTestFile? async fun(file_path: string?): boolean
 
 ---@class neotest-nodejs.RunArgs : neotest.RunArgs
----@field nodeCommand? string
+---@field nodeCommand? neotest-nodejs.NodeCommand
+---@field cwd? string
+---@field env? table<string, string>
+
+---@class neotest-nodejs.ResolvedOptions
+---@field getNodeCommand fun(path: string): neotest-nodejs.NodeCommand
+---@field getNodeArguments fun(defaultArguments: string[], context: neotest-nodejs.NodeArgumentContext): string[]
+---@field getCwd fun(path: string): string?
+---@field getStrategyConfig fun(default_config: table<string, unknown>, args: neotest-nodejs.RunArgs): table<string, unknown>
+---@field getEnv fun(specEnv: table<string, string>): table<string, string>
+---@field isTestFile async fun(file_path: string?): boolean
 
 local M = {}
 
+local function has_project_marker(directory)
+  local package = compat.uv.fs_stat(vim.fs.joinpath(directory, "package.json"))
+  if package and package.type == "file" then
+    return true
+  end
+
+  local git = vim.fs.joinpath(directory, ".git")
+  local marker = compat.uv.fs_stat(git)
+  return marker ~= nil
+    and (
+      marker.type == "file"
+      or (marker.type == "directory" and lib.files.exists(vim.fs.joinpath(git, "HEAD")))
+    )
+end
+
+---@async
+---@param path string
+---@return string?
 local function root(path)
-  return lib.files.match_root_pattern("package.json")(path)
+  local absolute_path = vim.fs.normalize(async.fn.fnamemodify(path, ":p"))
+  if has_project_marker(absolute_path) then
+    return absolute_path
+  end
+  for parent in vim.fs.parents(absolute_path) do
+    if has_project_marker(parent) then
+      return parent
+    end
+  end
 end
 
 local reporter_path =
   util.path.join(debug.getinfo(1, "S").source:sub(2):match("(.*/)"), "reporter.cjs")
 
----@async
----@param file_path? string
----@return boolean
-local function default_is_test_file(file_path)
-  return node_util.defaultIsTestFile(file_path)
-end
-
 local function filter_dir(name)
-  return name ~= "node_modules"
+  return name ~= "node_modules" and not vim.startswith(name, ".")
 end
 
 local function get_default_strategy_config(strategy, command, cwd)
@@ -66,8 +97,8 @@ local function get_default_strategy_config(strategy, command, cwd)
   end
 end
 
-local function getEnv(specEnv)
-  return specEnv
+local function default_env()
+  return {}
 end
 
 ---@param path string
@@ -339,6 +370,44 @@ local function run_target(tree)
   }
 end
 
+---@param value any
+---@return string? error_message
+local function argument_list_error(value)
+  if not compat.tbl_islist(value) then
+    return ("must be a list, got '%s'"):format(type(value))
+  end
+  for i, argument in ipairs(value) do
+    if type(argument) ~= "string" then
+      return ("must be strings, got '%s' at index %d"):format(type(argument), i)
+    end
+  end
+end
+
+---@async
+---@param value neotest-nodejs.NodeCommand
+---@return string[]?
+local function command_argv(value)
+  local argv = value
+  if type(value) == "string" then
+    if value:find("%s") and async.fn.executable(value) == 1 then
+      argv = { value }
+    else
+      argv = vim.split(value, "%s+", { trimempty = true })
+    end
+  end
+  local validation_error = argument_list_error(argv)
+  if not validation_error and (not argv[1] or argv[1] == "") then
+    validation_error = "must start with a non-empty executable"
+  end
+  if validation_error then
+    vim.notify("Node command " .. validation_error, vim.log.levels.ERROR)
+    return
+  end
+  ---@cast argv string[]
+  return vim.list_extend({}, argv)
+end
+
+---@param adapter_config neotest-nodejs.ResolvedOptions
 ---@param args neotest-nodejs.RunArgs
 ---@return neotest.RunSpec | nil
 local function build_spec(adapter_config, args)
@@ -348,7 +417,10 @@ local function build_spec(adapter_config, args)
   end
 
   local binary = args.nodeCommand or adapter_config.getNodeCommand(target.file)
-  local command = vim.split(binary, "%s+")
+  local command = command_argv(binary)
+  if not command then
+    return
+  end
 
   ---@type string
   local results_path = async.fn.tempname() .. ".json"
@@ -364,30 +436,32 @@ local function build_spec(adapter_config, args)
     nodeArgsContext
   )
 
-  if compat.tbl_islist(options) then
-    vim.list_extend(command, options)
-  else
-    vim.notify(
-      ("Node arguments must be a list, got '%s'"):format(type(options)),
-      vim.log.levels.ERROR
-    )
+  local option_error = argument_list_error(options)
+  if option_error then
+    vim.notify("Node arguments " .. option_error, vim.log.levels.ERROR)
+    options = node_util.getNodeDefaultArguments(nodeArgsContext)
+  end
+  vim.list_extend(command, options)
 
-    -- Add the default arguments to allow neotest to run
-    vim.list_extend(command, node_util.getNodeDefaultArguments(nodeArgsContext))
+  if args.extra_args ~= nil then
+    local extra_error = argument_list_error(args.extra_args)
+    if extra_error then
+      vim.notify("Extra arguments " .. extra_error, vim.log.levels.ERROR)
+    else
+      vim.list_extend(command, args.extra_args)
+    end
   end
 
-  if compat.tbl_islist(args.extra_args) then
-    vim.list_extend(command, args.extra_args)
-  elseif args.extra_args then
-    vim.notify(
-      ("Extra arguments must be a list, got '%s'"):format(type(options)),
-      vim.log.levels.ERROR
-    )
-  end
+  local file_path = vim.fs.normalize(async.fn.fnamemodify(target.file, ":p"))
+  table.insert(command, file_path)
 
-  table.insert(command, vim.fs.normalize(target.file))
+  local cwd = args.cwd
+    or adapter_config.getCwd(target.file)
+    or root(file_path)
+    or vim.fs.dirname(file_path)
 
-  local cwd = adapter_config.getCwd(target.file)
+  local run_env = args.env or {}
+  local env = vim.tbl_extend("force", adapter_config.getEnv(vim.deepcopy(run_env)), run_env)
 
   -- Creating empty file for streaming results
   lib.files.write(results_path, "")
@@ -416,7 +490,7 @@ local function build_spec(adapter_config, args)
       get_default_strategy_config(args.strategy, command, cwd) or {},
       args
     ),
-    env = adapter_config.getEnv(args[2] and args[2].env or {}),
+    env = env,
   }
 end
 
@@ -454,10 +528,10 @@ local function results(spec, result, tree)
 end
 
 ---@generic T
----@param value T | fun(any): T
----@param default fun(any): T
+---@param value T | fun(...: any): T
+---@param default fun(...: any): T
 ---@param reject_value boolean?
----@return fun(any): T
+---@return fun(...: any): T
 local function resolve_config_option(value, default, reject_value)
   if util.is_callable(value) then
     return value
@@ -475,24 +549,15 @@ end
 local function create_adapter(opts)
   opts = opts or {}
 
+  ---@type neotest-nodejs.ResolvedOptions
   local adapter_config = {
     getNodeCommand = resolve_config_option(opts.nodeCommand, node_util.getNodeCommand),
     getNodeArguments = resolve_config_option(opts.nodeArguments, node_util.getNodeArguments, true),
     getCwd = resolve_config_option(opts.cwd, getCwd),
     getStrategyConfig = resolve_config_option(opts.strategy_config, getStrategyConfig),
-    getEnv = getEnv,
-    isTestFile = resolve_config_option(opts.isTestFile, default_is_test_file, true),
+    getEnv = resolve_config_option(opts.env, default_env),
+    isTestFile = resolve_config_option(opts.isTestFile, node_util.defaultIsTestFile, true),
   }
-
-  local env = opts.env
-  if util.is_callable(env) then
-    ---@cast env fun(specEnv: table<string, string>): table<string, string>
-    adapter_config.getEnv = env
-  elseif type(env) == "table" then
-    adapter_config.getEnv = function(specEnv)
-      return vim.tbl_extend("force", env, specEnv)
-    end
-  end
 
   ---@type neotest.Adapter
   local adapter = {
