@@ -112,8 +112,13 @@ Custom strategy configuration, for example for `nvim-dap`.
 
 Type: `async fun(file_path: string?): boolean`
 
-Override test file detection. The default matcher checks common test filename
-patterns such as `*.test.js`, `*.spec.ts`, and files under `__tests__`.
+Override test file detection. The default matcher follows the Node.js 24 naming
+conventions. It accepts `test`, `test-*`, `*.test`, `*-test`, and `*_test` with
+a `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, or `.cts` extension, plus files with
+those extensions in a `test/` directory. Directory discovery skips hidden
+directories and `node_modules`. Use `isTestFile` for project-specific patterns
+such as `*.spec.ts` or extensions requiring a loader.
+[Node.js test runner discovery](https://nodejs.org/docs/latest-v24.x/api/test.html#running-tests-from-the-command-line)
 
 ## TypeScript
 

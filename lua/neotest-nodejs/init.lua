@@ -34,15 +34,8 @@ end
 local reporter_path =
   util.path.join(debug.getinfo(1, "S").source:sub(2):match("(.*/)"), "reporter.cjs")
 
----@async
----@param file_path? string
----@return boolean
-local function default_is_test_file(file_path)
-  return node_util.defaultIsTestFile(file_path)
-end
-
 local function filter_dir(name)
-  return name ~= "node_modules"
+  return name ~= "node_modules" and not vim.startswith(name, ".")
 end
 
 local function get_default_strategy_config(strategy, command, cwd)
@@ -481,7 +474,7 @@ local function create_adapter(opts)
     getCwd = resolve_config_option(opts.cwd, getCwd),
     getStrategyConfig = resolve_config_option(opts.strategy_config, getStrategyConfig),
     getEnv = getEnv,
-    isTestFile = resolve_config_option(opts.isTestFile, default_is_test_file, true),
+    isTestFile = resolve_config_option(opts.isTestFile, node_util.defaultIsTestFile, true),
   }
 
   local env = opts.env
