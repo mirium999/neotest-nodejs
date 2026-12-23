@@ -100,9 +100,14 @@ Environment variables for the test process.
 
 ### `cwd`
 
-Type: `string | fun(path: string): string`
+Type: `string | fun(path: string): string?`
 
-Working directory for the test process.
+The working directory defaults to the closest ancestor containing
+`package.json` or Git metadata. If neither exists, the test file's directory
+is used. For a directory run, this default is resolved separately for each
+test file. A configured `cwd` overrides the default, and `cwd` passed to
+`neotest.run.run` takes precedence over both. Returning `nil` from the callback
+uses the default.
 
 ### `strategy_config`
 

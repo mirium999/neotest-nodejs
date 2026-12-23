@@ -24,11 +24,38 @@ local ResultStatus = types.ResultStatus
 
 ---@class neotest-nodejs.RunArgs : neotest.RunArgs
 ---@field nodeCommand? string
+---@field cwd? string
 
 local M = {}
 
+local function has_project_marker(directory)
+  local package = compat.uv.fs_stat(vim.fs.joinpath(directory, "package.json"))
+  if package and package.type == "file" then
+    return true
+  end
+
+  local git = vim.fs.joinpath(directory, ".git")
+  local marker = compat.uv.fs_stat(git)
+  return marker ~= nil
+    and (
+      marker.type == "file"
+      or (marker.type == "directory" and lib.files.exists(vim.fs.joinpath(git, "HEAD")))
+    )
+end
+
+---@async
+---@param path string
+---@return string?
 local function root(path)
-  return lib.files.match_root_pattern("package.json")(path)
+  local absolute_path = vim.fs.normalize(async.fn.fnamemodify(path, ":p"))
+  if has_project_marker(absolute_path) then
+    return absolute_path
+  end
+  for parent in vim.fs.parents(absolute_path) do
+    if has_project_marker(parent) then
+      return parent
+    end
+  end
 end
 
 local reporter_path =
@@ -378,9 +405,13 @@ local function build_spec(adapter_config, args)
     )
   end
 
-  table.insert(command, vim.fs.normalize(target.file))
+  local file_path = vim.fs.normalize(async.fn.fnamemodify(target.file, ":p"))
+  table.insert(command, file_path)
 
-  local cwd = adapter_config.getCwd(target.file)
+  local cwd = args.cwd
+    or adapter_config.getCwd(target.file)
+    or root(file_path)
+    or vim.fs.dirname(file_path)
 
   -- Creating empty file for streaming results
   lib.files.write(results_path, "")
