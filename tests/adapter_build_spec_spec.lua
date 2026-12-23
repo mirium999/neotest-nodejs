@@ -430,7 +430,7 @@ describe("adapter.build_spec", function()
     local adapter = require("neotest-nodejs")({
       nodeCommand = binary_override,
       nodeArguments = node_util.getNodeArguments,
-      env = { override = "override", adapter_override = true },
+      env = { shared = "adapter", adapter_override = "configured" },
     })
 
     local path = "./node-test-fixture/test/calculator.test.js"
@@ -438,7 +438,8 @@ describe("adapter.build_spec", function()
     local tree = Tree.from_list(positions, function(pos)
       return pos.id
     end)
-    local spec = adapter.build_spec({ nil, { env = { spec_override = true } }, tree = tree })
+    local spec =
+      adapter.build_spec({ env = { shared = "run", spec_override = "per-run" }, tree = tree })
 
     assert.is.truthy(spec)
 
@@ -454,9 +455,35 @@ describe("adapter.build_spec", function()
 
     assert.is.same(
       spec.env,
-      { override = "override", adapter_override = true, spec_override = true }
+      { shared = "run", adapter_override = "configured", spec_override = "per-run" }
     )
 
     assert.stub(vim.notify).was_not_called()
+  end)
+  async.it("passes cwd, executable and literal arguments into the DAP launch", function()
+    local path = "./node-test-fixture/test/calculator.test.js"
+    local cwd = vim.fn.getcwd()
+    local env = { SHARED = "per-run", RUN_ONLY = "value with spaces" }
+    local adapter = require("neotest-nodejs")({
+      nodeCommand = { "/path with spaces/node", "--title=debug runner" },
+      cwd = "/unused cwd",
+      env = function(spec_env)
+        assert.are.same(env, spec_env)
+        spec_env.RUN_ONLY = "callback mutation"
+        return { SHARED = "configured", DEFAULT_ONLY = "default value" }
+      end,
+    })
+    local tree = assert(adapter.discover_positions(path))
+    local spec = assert(adapter.build_spec({ tree = tree, strategy = "dap", cwd = cwd, env = env }))
+    assert.are.equal(cwd, spec.strategy.cwd)
+    assert.are.equal("/path with spaces/node", spec.strategy.runtimeExecutable)
+    assert.are.same(vim.list_slice(spec.command, 2), spec.strategy.args)
+    assert.are.equal("--title=debug runner", spec.strategy.args[1])
+    assert.are.same(
+      { SHARED = "per-run", RUN_ONLY = "value with spaces", DEFAULT_ONLY = "default value" },
+      spec.env
+    )
+    assert.are.equal("value with spaces", env.RUN_ONLY)
+    spec.context.stop_stream()
   end)
 end)

@@ -27,6 +27,15 @@ local ResultStatus = types.ResultStatus
 ---@class neotest-nodejs.RunArgs : neotest.RunArgs
 ---@field nodeCommand? neotest-nodejs.NodeCommand
 ---@field cwd? string
+---@field env? table<string, string>
+
+---@class neotest-nodejs.ResolvedOptions
+---@field getNodeCommand fun(path: string): neotest-nodejs.NodeCommand
+---@field getNodeArguments fun(defaultArguments: string[], context: neotest-nodejs.NodeArgumentContext): string[]
+---@field getCwd fun(path: string): string?
+---@field getStrategyConfig fun(default_config: table<string, unknown>, args: neotest-nodejs.RunArgs): table<string, unknown>
+---@field getEnv fun(specEnv: table<string, string>): table<string, string>
+---@field isTestFile async fun(file_path: string?): boolean
 
 local M = {}
 
@@ -88,8 +97,8 @@ local function get_default_strategy_config(strategy, command, cwd)
   end
 end
 
-local function getEnv(specEnv)
-  return specEnv
+local function default_env()
+  return {}
 end
 
 ---@param path string
@@ -398,6 +407,7 @@ local function command_argv(value)
   return vim.list_extend({}, argv)
 end
 
+---@param adapter_config neotest-nodejs.ResolvedOptions
 ---@param args neotest-nodejs.RunArgs
 ---@return neotest.RunSpec | nil
 local function build_spec(adapter_config, args)
@@ -450,6 +460,9 @@ local function build_spec(adapter_config, args)
     or root(file_path)
     or vim.fs.dirname(file_path)
 
+  local run_env = args.env or {}
+  local env = vim.tbl_extend("force", adapter_config.getEnv(vim.deepcopy(run_env)), run_env)
+
   -- Creating empty file for streaming results
   lib.files.write(results_path, "")
   local stream_data, stop_stream = util.stream(results_path)
@@ -477,7 +490,7 @@ local function build_spec(adapter_config, args)
       get_default_strategy_config(args.strategy, command, cwd) or {},
       args
     ),
-    env = adapter_config.getEnv(args[2] and args[2].env or {}),
+    env = env,
   }
 end
 
@@ -515,10 +528,10 @@ local function results(spec, result, tree)
 end
 
 ---@generic T
----@param value T | fun(any): T
----@param default fun(any): T
+---@param value T | fun(...: any): T
+---@param default fun(...: any): T
 ---@param reject_value boolean?
----@return fun(any): T
+---@return fun(...: any): T
 local function resolve_config_option(value, default, reject_value)
   if util.is_callable(value) then
     return value
@@ -536,24 +549,15 @@ end
 local function create_adapter(opts)
   opts = opts or {}
 
+  ---@type neotest-nodejs.ResolvedOptions
   local adapter_config = {
     getNodeCommand = resolve_config_option(opts.nodeCommand, node_util.getNodeCommand),
     getNodeArguments = resolve_config_option(opts.nodeArguments, node_util.getNodeArguments, true),
     getCwd = resolve_config_option(opts.cwd, getCwd),
     getStrategyConfig = resolve_config_option(opts.strategy_config, getStrategyConfig),
-    getEnv = getEnv,
+    getEnv = resolve_config_option(opts.env, default_env),
     isTestFile = resolve_config_option(opts.isTestFile, node_util.defaultIsTestFile, true),
   }
-
-  local env = opts.env
-  if util.is_callable(env) then
-    ---@cast env fun(specEnv: table<string, string>): table<string, string>
-    adapter_config.getEnv = env
-  elseif type(env) == "table" then
-    adapter_config.getEnv = function(specEnv)
-      return vim.tbl_extend("force", env, specEnv)
-    end
-  end
 
   ---@type neotest.Adapter
   local adapter = {

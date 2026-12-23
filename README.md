@@ -100,9 +100,12 @@ reporter writes human-readable output so `neotest.output.open()` is useful.
 
 ### `env`
 
-Type: `table<string, string> | fun(): table<string, string>`
+Type: `table<string, string> | fun(specEnv: table<string, string>): table<string, string>`
 
-Environment variables for the test process.
+Environment variables for the test process. The callback receives the
+environment overrides for the current run. Variables passed as `env` to
+`neotest.run.run` take precedence over values returned by the callback or
+provided in the adapter's `env` table.
 
 ### `cwd`
 
@@ -117,7 +120,10 @@ uses the default.
 
 ### `strategy_config`
 
-Custom strategy configuration, for example for `nvim-dap`.
+Custom strategy configuration, for example for `nvim-dap`. The default DAP
+launch uses the resolved Node executable, arguments, working directory and
+environment. An explicit DAP configuration can override the working directory
+or environment for the debugger.
 
 ### `isTestFile`
 
