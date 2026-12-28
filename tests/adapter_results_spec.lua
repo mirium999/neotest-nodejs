@@ -1,282 +1,183 @@
-local async = require("neotest.async").tests
+local nio = require("nio")
 local lib = require("neotest.lib")
-local logger = require("neotest.logging")
-local stub = require("luassert.stub")
 local types = require("neotest.types")
+local adapter = require("neotest-nodejs")()
+
+local path = "/tmp/node.test.js"
+
+local function position(id, kind, name, range)
+  return { path = path, id = id, type = kind, name = name, range = range }
+end
+
+local function run_results(positions, events)
+  local tree = types.Tree.from_list(positions, function(pos)
+    return pos.id
+  end)
+  local spec = assert(adapter.build_spec({ tree = tree }))
+  local lines = {}
+  for _, event in ipairs(events) do
+    table.insert(lines, type(event) == "string" and event or vim.json.encode(event))
+  end
+  lib.files.write(spec.context.results_path, table.concat(lines, "\n") .. "\n")
+  local results = adapter.results(spec, { code = 0, output = "node-output.log" }, tree)
+  os.remove(spec.context.results_path)
+  return results
+end
+
+local function terminal(kind, data)
+  return { type = "test:" .. kind, data = vim.tbl_extend("keep", data, { file = path }) }
+end
 
 describe("adapter.results", function()
-  local spec
-  local strategy_result = {
-    output = "node spec reporter output",
-  }
+  local file = position(path, "file", "node.test.js")
 
-  local path = "/tmp/node.test.js"
-
-  local function event(type, data)
-    return vim.json.encode({ type = type, data = data })
-  end
-
-  local function node_output(lines)
-    return table.concat(lines, "\n") .. "\n"
-  end
-
-  before_each(function()
-    spec = {
-      context = {
-        results_path = "test_output.ndjson",
-        file = path,
-        stop_stream = function() end,
-      },
-    }
-
-    stub(logger, "error")
-  end)
-
-  after_each(function()
-    ---@diagnostic disable-next-line: undefined-field
-    logger.error:revert()
-  end)
-
-  async.it("creates neotest results from node test events", function()
-    package.loaded["neotest-nodejs"] = nil
-    local adapter = require("neotest-nodejs")({})
-    local output = node_output({
-      event("test:start", {
-        nesting = 0,
-        name = "calculator",
-        line = 3,
-        column = 1,
-        file = path,
+  nio.tests.it("matches positions by file and source even when results are interleaved", function()
+    local first = position("first", "test", "same", { 4, 0, 4, 30 })
+    local second = position("second", "test", "same", { 4, 32, 4, 64 })
+    local results = run_results({ file, first, second }, {
+      terminal("enqueue", { name = "same", nesting = 0, testId = 1, line = 5, column = 1 }),
+      terminal("enqueue", { name = "same", nesting = 0, testId = 2, line = 5, column = 33 }),
+      terminal("pass", { name = "same", testId = 1, details = { type = "test" } }),
+      terminal("fail", {
+        name = "same",
+        testId = 1,
+        file = "/tmp/foreign.test.js",
+        details = { type = "test", error = "foreign failure" },
       }),
-      event("test:start", {
-        nesting = 1,
-        name = "add",
-        line = 4,
-        column = 3,
-        file = path,
-      }),
-      event("test:pass", {
-        nesting = 2,
-        name = "adds numbers",
+      terminal("fail", {
+        name = "same",
+        testId = 2,
         line = 5,
-        column = 5,
-        file = path,
-        details = { type = "test" },
-      }),
-      event("test:pass", {
-        nesting = 0,
-        name = "calculator",
-        line = 3,
-        column = 1,
-        file = path,
-        details = { type = "suite" },
+        column = 33,
+        details = { type = "test", error = { cause = { message = "expected equality" } } },
       }),
     })
 
-    stub(lib.files, "read", output)
-
-    local results = adapter.results(spec, strategy_result, {
-      data = function()
-        return { path = path }
-      end,
-    })
-
-    assert.are.same({
-      [path .. "::calculator::add::adds numbers"] = {
-        status = types.ResultStatus.passed,
-        short = "adds numbers: passed",
-        output = strategy_result.output,
-        location = {
-          line = 5,
-          column = 5,
-        },
-      },
-    }, results)
-
-    ---@diagnostic disable-next-line: undefined-field
-    lib.files.read:revert()
-  end)
-
-  async.it("creates failed results with errors", function()
-    package.loaded["neotest-nodejs"] = nil
-    local adapter = require("neotest-nodejs")({})
-    local output = node_output({
-      event("test:fail", {
-        nesting = 0,
-        name = "fails",
-        line = 9,
-        column = 3,
-        file = path,
-        details = {
-          type = "test",
-          error = {
-            cause = {
-              message = "expected values to be equal",
-            },
-          },
-        },
-      }),
-    })
-
-    stub(lib.files, "read", output)
-
-    local results = adapter.results(spec, strategy_result, {
-      data = function()
-        return { path = path }
-      end,
-    })
-
-    assert.are.same(types.ResultStatus.failed, results[path .. "::fails"].status)
-    assert.are.same({
-      {
-        line = 8,
-        column = 2,
-        message = "expected values to be equal",
-      },
-    }, results[path .. "::fails"].errors)
-
-    ---@diagnostic disable-next-line: undefined-field
-    lib.files.read:revert()
-  end)
-
-  async.it("creates skipped results", function()
-    package.loaded["neotest-nodejs"] = nil
-    local adapter = require("neotest-nodejs")({})
-    local output = node_output({
-      event("test:pass", {
-        nesting = 0,
-        name = "skipped test",
-        line = 12,
-        column = 1,
-        file = path,
-        skip = true,
-        details = { type = "test" },
-      }),
-    })
-
-    stub(lib.files, "read", output)
-
-    local results = adapter.results(spec, strategy_result, {
-      data = function()
-        return { path = path }
-      end,
-    })
-
-    assert.are.same(types.ResultStatus.skipped, results[path .. "::skipped test"].status)
-
-    ---@diagnostic disable-next-line: undefined-field
-    lib.files.read:revert()
-  end)
-
-  async.it("creates todo results as skipped", function()
-    package.loaded["neotest-nodejs"] = nil
-    local adapter = require("neotest-nodejs")({})
-    local output = node_output({
-      event("test:pass", {
-        nesting = 0,
-        name = "todo test",
-        line = 14,
-        column = 1,
-        file = path,
-        todo = true,
-        details = { type = "test" },
-      }),
-    })
-
-    stub(lib.files, "read", output)
-
-    local results = adapter.results(spec, strategy_result, {
-      data = function()
-        return { path = path }
-      end,
-    })
-
-    assert.are.same(types.ResultStatus.skipped, results[path .. "::todo test"].status)
-
-    ---@diagnostic disable-next-line: undefined-field
-    lib.files.read:revert()
-  end)
-
-  async.it("adds diagnostics to matching test output", function()
-    package.loaded["neotest-nodejs"] = nil
-    local adapter = require("neotest-nodejs")({})
-    local output = node_output({
-      event("test:start", {
-        nesting = 0,
-        name = "diagnostic test",
-        line = 16,
-        column = 1,
-        file = path,
-      }),
-      event("test:pass", {
-        nesting = 0,
-        name = "diagnostic test",
-        line = 16,
-        column = 1,
-        file = path,
-        details = { type = "test" },
-      }),
-      event("test:diagnostic", {
-        nesting = 0,
-        message = "created useful diagnostic",
-        level = "info",
-        line = 16,
-        column = 1,
-        file = path,
-      }),
-    })
-
-    stub(lib.files, "read", output)
-
-    local results = adapter.results(spec, strategy_result, {
-      data = function()
-        return { path = path }
-      end,
-    })
-
-    assert.matches(
-      "%[diagnostic%] created useful diagnostic",
-      results[path .. "::diagnostic test"].short
+    assert.are.equal("passed", results.first.status)
+    assert.are.equal("failed", results.second.status)
+    assert.are.equal("node-output.log", results.second.output)
+    assert.are.same(
+      { { line = 4, column = 32, message = "expected equality" } },
+      results.second.errors
     )
-
-    ---@diagnostic disable-next-line: undefined-field
-    lib.files.read:revert()
+    assert.are.equal(2, vim.tbl_count(results))
   end)
 
-  async.it("adds stdout and stderr to file results", function()
-    package.loaded["neotest-nodejs"] = nil
-    local adapter = require("neotest-nodejs")({})
-    local output = node_output({
-      event("test:stdout", {
-        file = path,
-        message = "hello stdout\n",
-      }),
-      event("test:stderr", {
-        file = path,
-        message = "hello stderr\n",
-      }),
-      event("test:pass", {
-        nesting = 0,
-        name = "logs output",
-        line = 18,
-        column = 1,
-        file = path,
-        details = { type = "test" },
+  nio.tests.it("matches V8 UTF-16 columns to Tree-sitter byte columns", function()
+    local source = nio.fn.tempname() .. ".cjs"
+    local prefix = "const text = '日本語'; "
+    local call = "test('same', () => {}); "
+    nio.fn.writefile({ prefix .. call .. call }, source)
+    local root = { path = source, id = source, type = "file", name = "utf16.cjs" }
+    local first = {
+      path = source,
+      id = "first",
+      type = "test",
+      name = "same",
+      range = { 0, #prefix, 0, #prefix + #call },
+    }
+    local second = {
+      path = source,
+      id = "second",
+      type = "test",
+      name = "same",
+      range = { 0, #prefix + #call, 0, #prefix + 2 * #call },
+    }
+    local results = run_results({ root, first, second }, {
+      terminal("pass", { file = source, name = "same", line = 1, column = 21 }),
+      terminal("fail", {
+        file = source,
+        name = "same",
+        line = 1,
+        column = 45,
+        details = { error = "second failed" },
       }),
     })
+    os.remove(source)
 
-    stub(lib.files, "read", output)
+    assert.are.equal("passed", results.first.status)
+    assert.are.equal("failed", results.second.status)
+  end)
 
-    local results = adapter.results(spec, strategy_result, {
-      data = function()
-        return { path = path }
-      end,
+  nio.tests.it("uses an event's parent ID without source coordinates", function()
+    local left = position("left", "namespace", "left", { 0, 0, 3, 0 })
+    local right = position("right", "namespace", "right", { 4, 0, 7, 0 })
+    local one = position("one", "test", "same", { 1, 2, 1, 30 })
+    local two = position("two", "test", "same", { 5, 2, 5, 30 })
+    local results = run_results({ file, { left, one }, { right, two } }, {
+      terminal("enqueue", { name = "left", nesting = 0, testId = 1 }),
+      terminal("enqueue", { name = "right", nesting = 0, testId = 2 }),
+      terminal("start", { name = "right", nesting = 0, testId = 2 }),
+      terminal("pass", { name = "same", nesting = 1, testId = 3, parentId = 1 }),
     })
 
-    assert.matches("%[stdout%] hello stdout", results[path .. "::logs output"].short)
-    assert.matches("%[stderr%] hello stderr", results[path .. "::logs output"].short)
+    assert.are.equal("passed", results.one.status)
+    assert.is_nil(results.two)
+  end)
 
-    ---@diagnostic disable-next-line: undefined-field
-    lib.files.read:revert()
+  nio.tests.it("uses the active parent when events lack IDs and source coordinates", function()
+    local left = position("left", "namespace", "left", { 0, 0, 3, 0 })
+    local right = position("right", "namespace", "right", { 4, 0, 7, 0 })
+    local one = position("one", "test", "same", { 1, 2, 1, 30 })
+    local two = position("two", "test", "same", { 5, 2, 5, 30 })
+    local results = run_results({ file, { left, one }, { right, two } }, {
+      terminal("start", { name = "left", nesting = 0 }),
+      terminal("pass", { name = "same", nesting = 1 }),
+    })
+
+    assert.are.equal("passed", results.one.status)
+    assert.is_nil(results.two)
+  end)
+
+  nio.tests.it("keeps a failure when two positions share a Neotest ID", function()
+    local first = position("same", "test", "same", { 4, 0, 4, 30 })
+    local second = position("same", "test", "same", { 5, 0, 5, 30 })
+    local failed =
+      terminal("fail", { name = "same", line = 5, details = { error = "first failed" } })
+    local passed = terminal("pass", { name = "same", line = 6 })
+    for _, events in ipairs({ { failed, passed }, { passed, failed } }) do
+      local results = run_results({ file, first, second }, events)
+      assert.are.equal("failed", results.same.status)
+      assert.are.equal("first failed", results.same.errors[1].message)
+    end
+  end)
+
+  nio.tests.it("preserves skip, todo and cancellation from Node", function()
+    local results = run_results({
+      file,
+      position("skip", "test", "skip"),
+      position("todo", "test", "todo"),
+      position("cancelled", "test", "cancelled"),
+    }, {
+      terminal("pass", { name = "skip", skip = true }),
+      terminal("fail", { name = "todo", todo = "later", details = { error = "expected failure" } }),
+      terminal(
+        "fail",
+        {
+          name = "cancelled",
+          details = { error = { failureType = "cancelledByParent", cause = "parent cancelled it" } },
+        }
+      ),
+    })
+
+    assert.are.equal("skipped", results.skip.status)
+    assert.are.equal("skipped", results.todo.status)
+    assert.is_nil(results.todo.errors)
+    assert.are.equal("failed", results.cancelled.status)
+    assert.are.equal("parent cancelled it", results.cancelled.errors[1].message)
+  end)
+
+  nio.tests.it("keeps diagnostics and output with matching results", function()
+    local results = run_results({ file, position("logs", "test", "logs") }, {
+      terminal("start", { name = "logs", testId = 1 }),
+      terminal("stdout", { message = "hello stdout\n" }),
+      terminal("stderr", { message = "hello stderr\n" }),
+      terminal("pass", { name = "logs", testId = 1 }),
+      terminal("diagnostic", { testId = 1, message = "created useful diagnostic" }),
+    })
+
+    assert.matches("[stdout] hello stdout", results.logs.short, 1, true)
+    assert.matches("[stderr] hello stderr", results.logs.short, 1, true)
+    assert.matches("[diagnostic] created useful diagnostic", results.logs.short, 1, true)
   end)
 end)

@@ -46,13 +46,17 @@ describe("adapter integration with node:test", function()
 
     local expected_by_id = {}
     for name, status in pairs(expected) do
-      local id = path .. "::" .. name
-      assert.is_not_nil(tree:get_key(id), "Undiscovered test: " .. id)
+      local id = name == "" and path or path .. "::" .. name
+      assert.is_not_nil(discovered:get_key(id), "Undiscovered position: " .. id)
       expected_by_id[id] = status
     end
     local actual_by_id = {}
     for id, result in pairs(results) do
-      actual_by_id[id] = result.status
+      local node = discovered:get_key(id)
+      assert.is_not_nil(node, "Result without a discovered position: " .. id)
+      if node:data().type == "test" or expected_by_id[id] then
+        actual_by_id[id] = result.status
+      end
     end
     assert.are.same(expected_by_id, actual_by_id, process.stdout)
     return results
@@ -82,6 +86,7 @@ describe("adapter integration with node:test", function()
 
   nio.tests.it("runs only the tests in the selected suite", function()
     run_fixture("calculator.test.js", "calculator::add", {
+      ["calculator::add"] = ResultStatus.passed,
       ["calculator::add::adds positive numbers"] = ResultStatus.passed,
       ["calculator::add::adds negative numbers"] = ResultStatus.passed,
     })

@@ -7,6 +7,7 @@ local util = require("neotest-nodejs.util")
 local node_util = require("neotest-nodejs.node-util")
 local types = require("neotest.types")
 
+local node_results = require("neotest-nodejs.results")
 local ResultStatus = types.ResultStatus
 
 ---@class neotest-nodejs.NodeArgumentContext
@@ -111,220 +112,6 @@ local function getStrategyConfig(default_strategy_config, args)
   return default_strategy_config
 end
 
-local function read_node_test_events(data)
-  local events = {}
-
-  for line in data:gmatch("[^\r\n]+") do
-    local ok, event = pcall(vim.json.decode, line, { luanil = { object = true } })
-
-    if ok and event.type then
-      table.insert(events, event)
-    end
-  end
-
-  return events
-end
-
-local function node_error_message(err)
-  if not err then
-    return ""
-  end
-
-  if type(err) == "string" then
-    return err
-  end
-
-  local cause = err.cause
-  if type(cause) == "string" then
-    return cause
-  end
-
-  if type(cause) == "table" then
-    if cause.stack then
-      return cause.stack
-    end
-    if cause.message then
-      return cause.message
-    end
-  end
-
-  return err.message or err.failureType or err.code or ""
-end
-
-local function node_result_file(file, target_file)
-  if not target_file then
-    return file
-  end
-
-  local real_target = compat.uv.fs_realpath(target_file)
-
-  if real_target and vim.fs.normalize(file) == vim.fs.normalize(real_target) then
-    return target_file
-  end
-
-  if vim.fs.normalize(file) == vim.fs.normalize(target_file) then
-    return target_file
-  end
-
-  return file
-end
-
-local function node_event_key(file, target_file, active, nesting, name)
-  local keyid = node_result_file(file, target_file)
-
-  for index = 0, nesting - 1 do
-    if active[index] then
-      keyid = keyid .. "::" .. active[index]
-    end
-  end
-
-  if name then
-    keyid = keyid .. "::" .. name
-  end
-
-  return keyid
-end
-
-local function node_active_key(file, target_file, active, nesting)
-  if not active[nesting] then
-    return
-  end
-
-  local keyid = node_result_file(file, target_file)
-
-  for index = 0, nesting do
-    if active[index] then
-      keyid = keyid .. "::" .. active[index]
-    end
-  end
-
-  return keyid
-end
-
-local function add_message(messages, key, message)
-  if not key or not message or message == "" then
-    return
-  end
-
-  messages[key] = messages[key] or {}
-  table.insert(messages[key], message)
-end
-
-local function node_event_message(kind, data)
-  local message = data.message
-
-  if not message or message == "" then
-    return
-  end
-
-  return ("[%s] %s"):format(kind, message:gsub("%s+$", ""))
-end
-
-local function append_result_messages(result, messages)
-  if not messages or #messages == 0 then
-    return
-  end
-
-  result.short = result.short .. "\n\nNode test output:\n" .. table.concat(messages, "\n")
-end
-
-local function parsed_node_events_to_results(events, consoleOut, target_file)
-  local tests = {}
-  local active = {}
-  local result_files = {}
-  local messages_by_key = {}
-  local messages_by_file = {}
-
-  for _, event in ipairs(events) do
-    local data = event.data or {}
-    local details = data.details or {}
-    local nesting = data.nesting or 0
-
-    if event.type == "test:start" then
-      active[nesting] = data.name
-      for index = nesting + 1, #active do
-        active[index] = nil
-      end
-    elseif
-      (event.type == "test:pass" or event.type == "test:fail")
-      and details.type == "test"
-      and data.file
-      and data.name ~= data.file
-    then
-      local result_file = node_result_file(data.file, target_file)
-      local keyid = node_event_key(data.file, target_file, active, nesting, data.name)
-
-      local status = event.type == "test:fail" and ResultStatus.failed or ResultStatus.passed
-
-      if data.skip or data.todo or details.skip or details.todo then
-        status = ResultStatus.skipped
-      end
-
-      tests[keyid] = {
-        status = status,
-        short = data.name .. ": " .. status,
-        output = consoleOut,
-        location = {
-          line = data.line,
-          column = data.column,
-        },
-      }
-      result_files[keyid] = result_file
-
-      if event.type == "test:fail" then
-        local msg = node_error_message(details.error)
-        tests[keyid].short = tests[keyid].short .. "\n" .. msg
-        tests[keyid].errors = {
-          {
-            line = (data.line or 1) - 1,
-            column = (data.column or 1) - 1,
-            message = msg,
-          },
-        }
-      end
-    elseif event.type == "test:diagnostic" then
-      local message = node_event_message("diagnostic", data)
-      local keyid = data.file and node_active_key(data.file, target_file, active, nesting)
-
-      if keyid then
-        add_message(messages_by_key, keyid, message)
-      elseif data.file then
-        add_message(messages_by_file, node_result_file(data.file, target_file), message)
-      end
-    elseif event.type == "test:stdout" or event.type == "test:stderr" then
-      local kind = event.type == "test:stdout" and "stdout" or "stderr"
-      local message = node_event_message(kind, data)
-      local keyid = data.file and node_active_key(data.file, target_file, active, nesting)
-
-      if keyid then
-        add_message(messages_by_key, keyid, message)
-      elseif data.file then
-        add_message(messages_by_file, node_result_file(data.file, target_file), message)
-      end
-    end
-  end
-
-  for keyid, result in pairs(tests) do
-    local messages = {}
-
-    for _, message in ipairs(messages_by_key[keyid] or {}) do
-      table.insert(messages, message)
-    end
-
-    for _, message in ipairs(messages_by_file[result_files[keyid]] or {}) do
-      table.insert(messages, message)
-    end
-
-    append_result_messages(result, messages)
-  end
-
-  return tests
-end
-
-local function parsed_output_to_results(data, consoleOut, target_file)
-  return parsed_node_events_to_results(read_node_test_events(data), consoleOut, target_file)
-end
-
 ---@class neotest-nodejs.RunTarget
 ---@field file string
 ---@field name_pattern string
@@ -407,6 +194,12 @@ local function command_argv(value)
   return vim.list_extend({}, argv)
 end
 
+---@class neotest-nodejs.RunContext
+---@field results_path string
+---@field file string
+---@field positions neotest-nodejs.PositionIndex
+---@field stop_stream fun()
+
 ---@param adapter_config neotest-nodejs.ResolvedOptions
 ---@param args neotest-nodejs.RunArgs
 ---@return neotest.RunSpec | nil
@@ -467,14 +260,17 @@ local function build_spec(adapter_config, args)
   lib.files.write(results_path, "")
   local stream_data, stop_stream = util.stream(results_path)
 
+  ---@type neotest-nodejs.RunContext
+  local context = {
+    results_path = results_path,
+    file = target.file,
+    positions = node_results.index(args.tree, file_path),
+    stop_stream = stop_stream,
+  }
   return {
     command = command,
     cwd = cwd,
-    context = {
-      results_path = results_path,
-      file = target.file,
-      stop_stream = stop_stream,
-    },
+    context = context,
     stream = function()
       return function()
         local new_results = stream_data()
@@ -483,7 +279,8 @@ local function build_spec(adapter_config, args)
           return {}
         end
 
-        return parsed_output_to_results(new_results, nil, target.file)
+        local parsed = node_results.parse(new_results, context.positions)
+        return parsed
       end
     end,
     strategy = adapter_config.getStrategyConfig(
@@ -500,9 +297,10 @@ end
 ---@param tree neotest.Tree
 ---@return table<string, neotest.Result>
 local function results(spec, result, tree)
-  spec.context.stop_stream()
+  local context = spec.context --[[@as neotest-nodejs.RunContext]]
+  context.stop_stream()
 
-  local output_file = spec.context.results_path
+  local output_file = context.results_path
 
   local success, data = pcall(lib.files.read, output_file)
 
@@ -511,7 +309,7 @@ local function results(spec, result, tree)
     return {}
   end
 
-  local parsed = parsed_output_to_results(data, result.output, spec.context.file)
+  local parsed = node_results.parse(data, context.positions, result.output)
   if result.code == 0 then
     local position = tree:data()
     if position.type == types.PositionType.test and not parsed[position.id] then
