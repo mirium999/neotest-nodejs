@@ -9,7 +9,8 @@ local function position(id, kind, name, range)
   return { path = path, id = id, type = kind, name = name, range = range }
 end
 
-local function run_results(positions, events)
+local function run_results(positions, events, opts)
+  opts = opts or {}
   local tree = types.Tree.from_list(positions, function(pos)
     return pos.id
   end)
@@ -19,7 +20,12 @@ local function run_results(positions, events)
     table.insert(lines, type(event) == "string" and event or vim.json.encode(event))
   end
   lib.files.write(spec.context.results_path, table.concat(lines, "\n") .. "\n")
-  local results = adapter.results(spec, { code = 0, output = "node-output.log" }, tree)
+  if opts.missing_report then
+    assert(os.remove(spec.context.results_path))
+  end
+  local selection = opts.selection and assert(tree:get_key(opts.selection)) or tree
+  local results =
+    adapter.results(spec, { code = opts.code or 0, output = "node-output.log" }, selection)
   os.remove(spec.context.results_path)
   return results
 end
@@ -151,13 +157,10 @@ describe("adapter.results", function()
     }, {
       terminal("pass", { name = "skip", skip = true }),
       terminal("fail", { name = "todo", todo = "later", details = { error = "expected failure" } }),
-      terminal(
-        "fail",
-        {
-          name = "cancelled",
-          details = { error = { failureType = "cancelledByParent", cause = "parent cancelled it" } },
-        }
-      ),
+      terminal("fail", {
+        name = "cancelled",
+        details = { error = { failureType = "cancelledByParent", cause = "parent cancelled it" } },
+      }),
     })
 
     assert.are.equal("skipped", results.skip.status)
@@ -180,4 +183,40 @@ describe("adapter.results", function()
     assert.matches("[stderr] hello stderr", results.logs.short, 1, true)
     assert.matches("[diagnostic] created useful diagnostic", results.logs.short, 1, true)
   end)
+  nio.tests.it("preserves valid results alongside a corrupt report", function()
+    local results = run_results({ file, position("observed", "test", "observed") }, {
+      terminal("pass", { name = "observed" }),
+      '{"type":"test:pass"',
+      [[{"type":"test:pass","data":{"file":false}}]],
+    })
+
+    assert.are.equal("passed", results.observed.status)
+    assert.are.equal("failed", results[path].status)
+    assert.matches("2 invalid line(s)", results[path].errors[1].message, 1, true)
+  end)
+
+  nio.tests.it("reports a missing report for the selected position", function()
+    local results = run_results({ file, position("selected", "test", "selected") }, {}, {
+      missing_report = true,
+      selection = "selected",
+      code = 1,
+    })
+
+    assert.are.equal("failed", results.selected.status)
+    assert.matches("Could not read", results.selected.errors[1].message, 1, true)
+    assert.matches("exited with code 1", results.selected.short, 1, true)
+  end)
+
+  nio.tests.it(
+    "keeps reported passes when Node exits unsuccessfully without a failure event",
+    function()
+      local results = run_results({ file, position("observed", "test", "observed") }, {
+        terminal("pass", { name = "observed" }),
+      }, { code = 137 })
+
+      assert.are.equal("passed", results.observed.status)
+      assert.are.equal("failed", results[path].status)
+      assert.matches("exited with code 137", results[path].short, 1, true)
+    end
+  )
 end)

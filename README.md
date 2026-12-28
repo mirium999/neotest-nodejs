@@ -163,6 +163,14 @@ When a loop generates tests, discovery represents each statically named call
 site once. Indirect callbacks, reassignment, and arbitrary wrappers are
 outside the supported static binding analysis.
 
+## Test results
+
+Suite hook failures appear on their suites. The adapter shows file load and
+launch failures with the available process output. Skip and todo outcomes appear
+as skipped, and cancelled tests appear as failed with the cancellation reason.
+If the test report is missing or damaged, the adapter keeps usable results and
+reports the problem with the exit code and console output when available.
+
 ### Ambiguous test and suite names
 
 Node.js builds a test's full name by joining its ancestors and its own name

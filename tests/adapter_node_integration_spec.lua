@@ -174,6 +174,52 @@ describe("adapter integration with node:test", function()
     assert.matches("Node.js did not report a result", result.short, 1, true)
   end)
 
+  nio.tests.it("reports failing hooks at their suites and preserves child outcomes", function()
+    local results = run_fixture("../fixtures/suite-failures.cjs", nil, {
+      ["before hook failure"] = ResultStatus.failed,
+      ["before hook failure::cancelled test"] = ResultStatus.failed,
+      ["after hook failure"] = ResultStatus.failed,
+      ["after hook failure::completed test"] = ResultStatus.passed,
+      ["skipped suite"] = ResultStatus.skipped,
+      ["skipped suite::skipped descendant"] = ResultStatus.skipped,
+    }, { exit_code = 1 })
+    for id, result in pairs(results) do
+      if vim.endswith(id, "hook failure") then
+        assert.matches("hookFailed", result.errors[1].message, 1, true)
+      elseif vim.endswith(id, "cancelled test") then
+        assert.matches("cancelled", result.errors[1].message, 1, true)
+      end
+    end
+  end)
+
+  nio.tests.it("reports a module load failure at the file position", function()
+    local results = run_fixture("../fixtures/load-failure.cjs", nil, {
+      [""] = ResultStatus.failed,
+    }, { exit_code = 1 })
+    local _, result = next(results)
+    assert.matches("missing-dependency.cjs", result.short, 1, true)
+  end)
+
+  nio.tests.it(
+    "reports command-line launch errors with the exit code and console output",
+    function()
+      -- Node.js documents exit code 9 (Invalid Argument) for an unknown option.
+      local invalid_argument_exit_code = 9
+      local results = run_fixture("top-level.test.js", nil, { [""] = ResultStatus.failed }, {
+        extra_args = { "--invalid-neotest-option" },
+        exit_code = invalid_argument_exit_code,
+      })
+      local _, result = next(results)
+      assert.matches(
+        ("exited with code %d"):format(invalid_argument_exit_code),
+        result.short,
+        1,
+        true
+      )
+      assert.matches("--invalid-neotest-option", result.short, 1, true)
+    end
+  )
+
   nio.tests.it("runs only the file positions Neotest included in a directory", function()
     local project = vim.fs.normalize(vim.fn.fnamemodify("node-test-fixture", ":p"))
     local directory = project .. "/test"

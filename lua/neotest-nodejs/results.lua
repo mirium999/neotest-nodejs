@@ -271,7 +271,9 @@ end
 ---@param raw string
 ---@param index neotest-nodejs.PositionIndex
 ---@param output string?
----@return table<string, neotest.Result>, integer
+---@return table<string, neotest.Result> results
+---@return integer malformed
+---@return boolean completed
 function M.parse(raw, index, output)
   ---@type table<string, neotest.Result>
   local results = {}
@@ -281,6 +283,7 @@ function M.parse(raw, index, output)
   local active = {}
   local file_messages, position_messages = {}, {}
   local malformed = 0
+  local completed = false
 
   for line in raw:gmatch("[^\r\n]+") do
     local event = decode(line)
@@ -293,7 +296,12 @@ function M.parse(raw, index, output)
       local in_file = same_file(index, event_file)
         or (not event_file and data.testId and by_id[data.testId])
       if is_file_event(index, data) then
-        -- A file wrapper is never a discovered test.
+        if kind == "test:fail" then
+          completed = true
+          record_result(results, index.file:data().id, completed_result(event, output))
+        elseif kind == "test:pass" then
+          completed = true
+        end
       elseif
         in_file
         and (
@@ -315,6 +323,7 @@ function M.parse(raw, index, output)
         if kind == "test:start" then
           active[depth] = node or nil
         elseif kind == "test:pass" or kind == "test:fail" then
+          completed = true
           if node then
             local result = completed_result(event, output)
             record_result(results, node:data().id, result)
@@ -358,7 +367,106 @@ function M.parse(raw, index, output)
         .. table.concat(messages, "\n")
     end
   end
-  return results, malformed
+  return results, malformed, completed
+end
+
+---@param output string?
+---@return string?
+local function console_excerpt(output)
+  if not output or output == "" then
+    return
+  end
+  local file = io.open(output, "rb")
+  if not file then
+    return
+  end
+  local data = file:read(4097)
+  file:close()
+  if not data then
+    return
+  end
+
+  -- Keep the full log available through result.output.
+  local truncated = #data > 4096
+  local excerpt = vim.trim(data:sub(1, 4096):gsub("\27%[[%d;]*m", ""))
+  if excerpt ~= "" then
+    return truncated and (excerpt .. "\n…") or excerpt
+  end
+end
+
+---@param results table<string, neotest.Result>
+---@param strategy neotest.StrategyResult
+---@param id string
+---@param reason string
+local function report_run_failure(results, strategy, id, reason)
+  local message = reason
+  if strategy.code ~= 0 then
+    message = ("%s (Node.js exited with code %d)"):format(message, strategy.code)
+  end
+  local excerpt = console_excerpt(strategy.output)
+  local short = excerpt and (message .. "\n\n" .. excerpt) or message
+  local result = results[id]
+  if result and result.status == Status.failed then
+    result.short = (result.short or "") .. "\n\n" .. short
+    result.errors = result.errors or {}
+    table.insert(result.errors, { message = message })
+  else
+    results[id] = {
+      status = Status.failed,
+      short = short,
+      output = strategy.output,
+      errors = { { message = message } },
+    }
+  end
+end
+
+---@param raw string?
+---@param index neotest-nodejs.PositionIndex
+---@param selection neotest.Position
+---@param strategy neotest.StrategyResult
+---@return table<string, neotest.Result>
+function M.final(raw, index, selection, strategy)
+  local results, malformed, completed = M.parse(raw or "", index, strategy.output)
+  local file_id = index.file:data().id
+
+  if raw == nil then
+    report_run_failure(results, strategy, selection.id, "Could not read the Node.js test report")
+  elseif malformed > 0 then
+    local id = results[selection.id] and file_id or selection.id
+    report_run_failure(
+      results,
+      strategy,
+      id,
+      ("Node.js test report contains %d invalid line(s)"):format(malformed)
+    )
+  end
+
+  if selection.type ~= types.PositionType.file and not results[selection.id] then
+    local reason = ('Node.js did not report a result for "%s"'):format(selection.name)
+    report_run_failure(results, strategy, selection.id, reason)
+  elseif next(results) == nil then
+    if strategy.code == 0 and completed and #index.file:children() == 0 then
+      results[file_id] = { status = Status.passed, output = strategy.output }
+    else
+      report_run_failure(results, strategy, file_id, "Node.js did not report any test results")
+    end
+  end
+
+  if strategy.code ~= 0 then
+    for _, result in pairs(results) do
+      if result.status == Status.failed then
+        return results
+      end
+    end
+    report_run_failure(
+      results,
+      strategy,
+      file_id,
+      "Node.js execution failed after reporting test results"
+    )
+  end
+
+  return results
 end
 
 return M

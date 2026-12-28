@@ -2,13 +2,11 @@ local async = require("neotest.async")
 local compat = require("neotest-nodejs.compat")
 local discovery = require("neotest-nodejs.discovery")
 local lib = require("neotest.lib")
-local logger = require("neotest.logging")
 local util = require("neotest-nodejs.util")
 local node_util = require("neotest-nodejs.node-util")
 local types = require("neotest.types")
 
 local node_results = require("neotest-nodejs.results")
-local ResultStatus = types.ResultStatus
 
 ---@class neotest-nodejs.NodeArgumentContext
 ---@field reporterPath string
@@ -300,29 +298,8 @@ local function results(spec, result, tree)
   local context = spec.context --[[@as neotest-nodejs.RunContext]]
   context.stop_stream()
 
-  local output_file = context.results_path
-
-  local success, data = pcall(lib.files.read, output_file)
-
-  if not success then
-    logger.error("No test output file found ", output_file)
-    return {}
-  end
-
-  local parsed = node_results.parse(data, context.positions, result.output)
-  if result.code == 0 then
-    local position = tree:data()
-    if position.type == types.PositionType.test and not parsed[position.id] then
-      local message = ('Node.js did not report a result for "%s"'):format(position.name)
-      parsed[position.id] = {
-        status = ResultStatus.failed,
-        short = message,
-        output = result.output,
-        errors = { { message = message } },
-      }
-    end
-  end
-  return parsed
+  local ok, data = pcall(lib.files.read, context.results_path)
+  return node_results.final(ok and data or nil, context.positions, tree:data(), result)
 end
 
 ---@generic T
