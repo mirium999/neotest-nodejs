@@ -1,48 +1,54 @@
-local adapter = require("neotest-nodejs")({ nodeCommand = "node" })
+local adapter = require("neotest-nodejs")()
 local async = require("nio").tests
-local util = require("neotest-nodejs.util")
 
 describe("adapter.is_test_file", function()
-  async.it("matches node test files", function()
-    assert.True(adapter.is_test_file("./node-test-fixture/test/discovery.test.ts"))
-    assert.True(adapter.is_test_file("./node-test-fixture/tests/__tests__/some.test.ts"))
-  end)
-
-  async.it("does not match nil or plain js/ts files", function()
-    assert.False(adapter.is_test_file(nil))
-    assert.False(adapter.is_test_file("./index.js"))
-    assert.False(adapter.is_test_file("./index.ts"))
-  end)
-
-  async.it("matches all supported extensions", function()
-    for _, extension in ipairs(util.getDefaultTestExtensions()) do
-      local path = "./node-test-fixture/file." .. extension[1] .. "." .. extension[2]
-      local result = adapter.is_test_file(path)
-
-      if not result then
-        vim.print(path)
+  async.it("matches Node.js 24 file conventions for JavaScript and TypeScript", function()
+    for _, extension in ipairs({ "js", "mjs", "cjs", "ts", "mts", "cts" }) do
+      for _, path in ipairs({
+        "src/test",
+        "src/test-example",
+        "src/example.test",
+        "src/example-test",
+        "src/example_test",
+        "test/ordinary",
+        "src/test/nested/ordinary",
+      }) do
+        local file = path .. "." .. extension
+        assert.is_true(adapter.is_test_file(file), file)
       end
+    end
+    assert.is_true(adapter.is_test_file([[C:\project\test\nested\example.cjs]]))
+  end)
 
-      assert.True(result)
+  async.it("ignores files outside Node's default conventions", function()
+    assert.is_false(adapter.is_test_file(nil))
+    for _, file in ipairs({
+      "index.js",
+      "src/index.ts",
+      "src/example.spec.ts",
+      "__tests__/ordinary.js",
+      "testing/ordinary.js",
+      "test/example.jsx",
+      "test/example.tsx",
+      "test/example.coffee",
+      "test/.hidden.js",
+      ".hidden.test.js",
+      "node_modules/pkg/example.test.js",
+      "test/helpers/node_modules/pkg/example.js",
+    }) do
+      assert.is_false(adapter.is_test_file(file), file)
     end
   end)
 
-  async.it("uses isTestFile option if given", function()
-    local _adapter = require("neotest-nodejs")({
-      nodeCommand = "node",
+  async.it("uses isTestFile overrides in place of the default conventions", function()
+    local custom = require("neotest-nodejs")({
       isTestFile = function(file_path)
-        if not file_path then
-          return false
-        end
-
-        return vim.fn.fnamemodify(file_path, ":e:e") == "testy.js"
+        return file_path ~= nil and vim.endswith(file_path, ".spec.tsx")
       end,
     })
 
-    assert.False(_adapter.is_test_file(nil))
-    assert.False(_adapter.is_test_file("./node-test-fixture/test/discovery.test.ts"))
-    assert.False(_adapter.is_test_file("./node-test-fixture/tests/__tests__/some.test.ts"))
-    assert.False(_adapter.is_test_file("./node-test-fixture/tests/test.test.ts"))
-    assert.True(_adapter.is_test_file("./node-test-fixture/test.testy.js"))
+    assert.is_false(custom.is_test_file(nil))
+    assert.is_false(custom.is_test_file("test/example.test.js"))
+    assert.is_true(custom.is_test_file("src/example.spec.tsx"))
   end)
 end)

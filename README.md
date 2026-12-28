@@ -50,16 +50,19 @@ require("neotest").setup({
 
 ### `nodeCommand`
 
-Type: `string | fun(path: string): string`
+Type: `string | string[] | fun(path: string): string | string[]`
 
-The command used to run tests. Defaults to `node`.
-
-Examples:
+The Node executable defaults to `node`. Use a list to specify the executable
+and its initial arguments as separate strings, including paths or arguments
+containing spaces. A string can name an executable by itself. Other strings
+are split on whitespace for compatibility with forms such as `"node --watch"`.
+Use `env` to set environment variables.
 
 ```lua
-nodeCommand = "node"
-nodeCommand = "NODE_OPTIONS='--import tsx' node"
+nodeCommand = { "/path with spaces/bin/node", "--import", "/path with spaces/setup.mjs" }
 ```
+
+A per-run `nodeCommand` overrides the adapter configuration.
 
 ### `nodeArguments`
 
@@ -70,7 +73,10 @@ fun(defaultArguments: string[], context: neotest-nodejs.NodeArgumentContext): st
 ```
 
 Override the arguments passed to Node. The test file path is appended
-automatically after these arguments.
+automatically after these arguments and any per-run `extra_args`. Each
+argument must be a string and is passed as a separate value. If the callback
+returns an invalid list, the adapter reports an error and uses the default
+arguments. Invalid `extra_args` are reported and skipped.
 
 The context table contains:
 
@@ -94,26 +100,42 @@ reporter writes human-readable output so `neotest.output.open()` is useful.
 
 ### `env`
 
-Type: `table<string, string> | fun(): table<string, string>`
+Type: `table<string, string> | fun(specEnv: table<string, string>): table<string, string>`
 
-Environment variables for the test process.
+Environment variables for the test process. The callback receives the
+environment overrides for the current run. Variables passed as `env` to
+`neotest.run.run` take precedence over values returned by the callback or
+provided in the adapter's `env` table.
 
 ### `cwd`
 
-Type: `string | fun(path: string): string`
+Type: `string | fun(path: string): string?`
 
-Working directory for the test process.
+The working directory defaults to the closest ancestor containing
+`package.json` or Git metadata. If neither exists, the test file's directory
+is used. For a directory run, this default is resolved separately for each
+test file. A configured `cwd` overrides the default, and `cwd` passed to
+`neotest.run.run` takes precedence over both. Returning `nil` from the callback
+uses the default.
 
 ### `strategy_config`
 
-Custom strategy configuration, for example for `nvim-dap`.
+Custom strategy configuration, for example for `nvim-dap`. The default DAP
+launch uses the resolved Node executable, arguments, working directory and
+environment. An explicit DAP configuration can override the working directory
+or environment for the debugger.
 
 ### `isTestFile`
 
 Type: `async fun(file_path: string?): boolean`
 
-Override test file detection. The default matcher checks common test filename
-patterns such as `*.test.js`, `*.spec.ts`, and files under `__tests__`.
+Override test file detection. The default matcher follows the Node.js 24 naming
+conventions. It accepts `test`, `test-*`, `*.test`, `*-test`, and `*_test` with
+a `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, or `.cts` extension, plus files with
+those extensions in a `test/` directory. Directory discovery skips hidden
+directories and `node_modules`. Use `isTestFile` for project-specific patterns
+such as `*.spec.ts` or extensions requiring a loader.
+[Node.js test runner discovery](https://nodejs.org/docs/latest-v24.x/api/test.html#running-tests-from-the-command-line)
 
 ## TypeScript
 

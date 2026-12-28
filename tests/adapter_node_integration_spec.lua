@@ -16,7 +16,11 @@ describe("adapter integration with node:test", function()
     local discovered = assert(adapter.discover_positions(path))
     local tree = selection and assert(discovered:get_key(path .. "::" .. selection)) or discovered
 
-    local spec = assert(adapter.build_spec({ tree = tree, extra_args = opts.extra_args }))
+    local runner = opts.adapter or adapter
+    local spec = assert(runner.build_spec(vim.tbl_extend("force", opts.run_args or {}, {
+      tree = tree,
+      extra_args = opts.extra_args,
+    })))
     nio.scheduler()
     local started, process = pcall(run_process, spec.command, {
       cwd = spec.cwd,
@@ -53,6 +57,22 @@ describe("adapter integration with node:test", function()
     assert.are.same(expected_by_id, actual_by_id, process.stdout)
     return results
   end
+
+  nio.tests.it(
+    "runs from the package directory with literal arguments and merged environment",
+    function()
+      local runner = require("neotest-nodejs")({
+        nodeCommand = { "node", "--title=Node test runner" },
+        env = { NEOTEST_SHARED = "configured", NEOTEST_DEFAULT = "default value" },
+      })
+      run_fixture("../packages/spaced project/fixtures/project-settings.cjs", nil, {
+        ["uses the package directory and run configuration"] = ResultStatus.passed,
+      }, {
+        adapter = runner,
+        run_args = { env = { NEOTEST_SHARED = "run value" } },
+      })
+    end
+  )
 
   nio.tests.it("runs every test in a file", function()
     run_fixture("top-level.test.js", nil, {
