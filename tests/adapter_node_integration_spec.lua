@@ -45,8 +45,8 @@ describe("adapter integration with node:test", function()
     assert.is_true(ok, tostring(results))
 
     local expected_by_id = {}
-    for name, status in pairs(expected) do
-      local id = name == "" and path or path .. "::" .. name
+    for suffix, status in pairs(expected) do
+      local id = suffix == "" and path or path .. "::" .. suffix
       assert.is_not_nil(discovered:get_key(id), "Undiscovered position: " .. id)
       expected_by_id[id] = status
     end
@@ -80,7 +80,7 @@ describe("adapter integration with node:test", function()
 
   nio.tests.it("runs every test in a file", function()
     run_fixture("top-level.test.js", nil, {
-      ["top-level node:test works"] = ResultStatus.passed,
+      ["top-level node%3Atest works"] = ResultStatus.passed,
     })
   end)
 
@@ -126,7 +126,7 @@ describe("adapter integration with node:test", function()
   nio.tests.it(
     "selects a literal name containing the position delimiter and regex characters",
     function()
-      local selected = "match::literal:: .{x}|\\name"
+      local selected = "match::literal%3A%3A .{x}|\\name"
       run_fixture("selection.test.js", selected, { [selected] = ResultStatus.passed })
     end
   )
@@ -134,7 +134,7 @@ describe("adapter integration with node:test", function()
   nio.tests.it("distinguishes suites with common prefixes", function()
     run_fixture("selection.test.js", "match", {
       ["match::same"] = ResultStatus.passed,
-      ["match::literal:: .{x}|\\name"] = ResultStatus.passed,
+      ["match::literal%3A%3A .{x}|\\name"] = ResultStatus.passed,
     })
   end)
 
@@ -150,6 +150,27 @@ describe("adapter integration with node:test", function()
       }, { exit_code = 1 })
     end
   end)
+
+  local position_collision_fixture = "../fixtures/colliding-position-names.cjs"
+  local position_collision_outcomes = {
+    ["foo%3A%3Abar::baz"] = ResultStatus.passed,
+    ["foo::bar%3A%3Abaz"] = ResultStatus.failed,
+    ["foo::bar%253A%253Abaz"] = ResultStatus.passed,
+    ["edge%3A::test"] = ResultStatus.passed,
+    ["edge::%3Atest"] = ResultStatus.failed,
+  }
+
+  nio.tests.it("reports distinct results for names containing position delimiters", function()
+    run_fixture(position_collision_fixture, nil, position_collision_outcomes, { exit_code = 1 })
+  end)
+
+  for id, status in pairs(position_collision_outcomes) do
+    nio.tests.it("runs only the selected test for position suffix " .. id, function()
+      run_fixture(position_collision_fixture, id, { [id] = status }, {
+        exit_code = status == ResultStatus.failed and 1 or 0,
+      })
+    end)
+  end
 
   for _, selected in ipairs({ "parent::child", "parent::child::grandchild" }) do
     nio.tests.it("runs the containing test when selecting " .. selected, function()
@@ -260,7 +281,7 @@ describe("adapter integration with node:test", function()
     })
     assert.are.equal(
       ResultStatus.passed,
-      results[top_level .. "::top-level node:test works"].status
+      results[top_level .. "::top-level node%3Atest works"].status
     )
     assert.are.equal(
       ResultStatus.passed,

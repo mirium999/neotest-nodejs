@@ -325,6 +325,19 @@ function M.build_positions(file_path, source, captured_nodes)
   return positions
 end
 
+local position_id_escapes = { [":"] = "%3A", ["%"] = "%25" }
+
+---@param position neotest.Position
+---@param parents neotest.Position[]
+---@return string
+function M.position_id(position, parents)
+  local parent = parents[#parents]
+  local prefix = parent and parent.id or position.path
+  -- Escape single colons too, so they cannot merge with adjacent separators.
+  local name = position.name:gsub("[:%%]", position_id_escapes)
+  return prefix .. "::" .. name
+end
+
 ---@async
 ---@param path string
 ---@return neotest.Tree?
@@ -335,6 +348,8 @@ function M.discover_positions(path)
     nested_tests = true,
     ---@diagnostic disable-next-line: assign-type-mismatch
     build_position = 'require("neotest-nodejs.discovery").build_positions',
+    ---@diagnostic disable-next-line: assign-type-mismatch
+    position_id = 'require("neotest-nodejs.discovery").position_id',
   })
 end
 
