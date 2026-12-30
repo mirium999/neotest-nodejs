@@ -174,8 +174,10 @@ reports the problem with the exit code and console output when available.
 ### Ambiguous test and suite names
 
 Node.js builds a test's full name by joining its ancestors and its own name
-with spaces. The adapter's Neotest position IDs join those parts with `::`.
-These two forms can collide in different ways within a file.
+with spaces. The adapter's Neotest position IDs join the test and suite names
+with `::`, escaping `:` as `%3A` and `%` as `%25` within each name. If you
+pass a position ID directly to Neotest, use the escaped form. File and
+directory IDs are their paths.
 
 The adapter uses event IDs and source locations to match reported tests to
 their declarations. Neotest displays one result per position ID. When
@@ -189,9 +191,8 @@ result.
 | Two `foo` suites each contain a test named `bar`. | Selecting either `bar` runs both tests. They share one position ID. If either test fails, the shared result is shown as failed. |
 | Two `foo` suites contain different tests, such as `bar` and `baz`. | Selecting `bar` or `baz` can run just that test and report its own result. Selecting `foo` runs both suites. Both suite positions share the same aggregate status. |
 | Suite `foo bar` contains test `baz`, and suite `foo` contains test `bar baz`. | Both tests have the Node.js full name `foo bar baz`. Selecting either runs both. The adapter reports their results separately because their position IDs differ. |
-| Suite `foo::bar` contains test `baz`, and suite `foo` contains test `bar::baz`. | Node.js can select the names separately. Both positions share the ID suffix `foo::bar::baz`, so looking up the position or displaying its result can conflate the two. |
+| Suite `foo::bar` contains test `baz`, and suite `foo` contains test `bar::baz`. | Node.js can select the names separately. Their ID suffixes are `foo%3A%3Abar::baz` and `foo::bar%3A%3Abaz`, so their results are separate. |
 
 Use unique suite and test names among siblings. For reliable single-test
-selection and result display, also choose names whose space-joined names and
-`::`-joined IDs are unique within the file.
+selection, also ensure the space-joined names are unique within the file.
 [Node.js name filtering](https://nodejs.org/docs/latest-v24.x/api/test.html#filtering-tests-by-name)
