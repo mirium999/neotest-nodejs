@@ -1,4 +1,3 @@
-local async = require("neotest.async")
 local compat = require("neotest-nodejs.compat")
 local validate = vim.validate
 
@@ -198,57 +197,6 @@ function M.find_git_ancestor(startpath)
       return path
     end
   end)
-end
-
--- Note: this function is almost entirely taken from https://github.com/nvim-neotest/neotest/blob/master/lua/neotest/lib/file/init.lua#L93-L144
--- The only difference is that neotest function reads only new lines and this one reads and returns the whole file
---- Streams data from a file, watching for new data over time
---- Each time new data arrives function reads whole file and returns its content
---- Useful for watching a file which is written to by another process.
----@async
----@param file_path string
----@return async fun(): string iterator
----@return fun() stop_stream
-function M.stream(file_path)
-  local queue = async.control.queue()
-  local read_semaphore = async.control.semaphore(1)
-
-  -- nvim-nio forwards luv's string flags, which its fs_open annotation omits.
-  ---@diagnostic disable-next-line: param-type-mismatch
-  local open_err, file_fd = async.uv.fs_open(file_path, "r", 438)
-  assert(file_fd, open_err)
-
-  local exit_future = async.control.future()
-  local read = function()
-    read_semaphore.with(function()
-      local stat_err, stat = async.uv.fs_fstat(file_fd)
-      assert(stat, stat_err)
-      -- nvim-nio uses an older luv type name for the stat result.
-      local size = (stat --[[@as uv.fs_stat.result]]).size
-      local read_err, data = async.uv.fs_read(file_fd, size, 0)
-      assert(not read_err, read_err)
-      queue.put(data)
-    end)
-  end
-
-  read()
-  local event, event_err = compat.uv.new_fs_event()
-  assert(event, event_err)
-  event:start(file_path, {}, function(err, _, _)
-    assert(not err)
-    async.run(read)
-  end)
-
-  local function stop()
-    exit_future.wait()
-    event:stop()
-    local close_err = async.uv.fs_close(file_fd)
-    assert(not close_err, close_err)
-  end
-
-  async.run(stop)
-
-  return queue.get, exit_future.set
 end
 
 function M.escapeTestPattern(s)

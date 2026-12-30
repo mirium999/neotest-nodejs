@@ -7,6 +7,7 @@ local node_util = require("neotest-nodejs.node-util")
 local types = require("neotest.types")
 
 local node_results = require("neotest-nodejs.results")
+local report_stream = require("neotest-nodejs.report-stream")
 
 ---@class neotest-nodejs.NodeArgumentContext
 ---@field reporterPath string
@@ -195,7 +196,8 @@ end
 ---@class neotest-nodejs.RunContext
 ---@field results_path string
 ---@field file string
----@field positions neotest-nodejs.PositionIndex
+---@field report neotest-nodejs.Report
+---@field stream neotest-nodejs.ReportStream
 ---@field stop_stream fun()
 
 ---@param adapter_config neotest-nodejs.ResolvedOptions
@@ -254,16 +256,16 @@ local function build_spec(adapter_config, args)
   local run_env = args.env or {}
   local env = vim.tbl_extend("force", adapter_config.getEnv(vim.deepcopy(run_env)), run_env)
 
-  -- Creating empty file for streaming results
-  lib.files.write(results_path, "")
-  local stream_data, stop_stream = util.stream(results_path)
+  local stream = report_stream.open(results_path)
+  local report = node_results.new(node_results.index(args.tree, file_path))
 
   ---@type neotest-nodejs.RunContext
   local context = {
     results_path = results_path,
     file = target.file,
-    positions = node_results.index(args.tree, file_path),
-    stop_stream = stop_stream,
+    report = report,
+    stream = stream,
+    stop_stream = stream.close,
   }
   return {
     command = command,
@@ -271,14 +273,11 @@ local function build_spec(adapter_config, args)
     context = context,
     stream = function()
       return function()
-        local new_results = stream_data()
-
-        if new_results == "" then
-          return {}
+        local chunk = stream.next()
+        if chunk then
+          report:push(chunk)
+          return report:changes()
         end
-
-        local parsed = node_results.parse(new_results, context.positions)
-        return parsed
       end
     end,
     strategy = adapter_config.getStrategyConfig(
@@ -296,10 +295,11 @@ end
 ---@return table<string, neotest.Result>
 local function results(spec, result, tree)
   local context = spec.context --[[@as neotest-nodejs.RunContext]]
-  context.stop_stream()
-
-  local ok, data = pcall(lib.files.read, context.results_path)
-  return node_results.final(ok and data or nil, context.positions, tree:data(), result)
+  local report = context.report
+  local readable = context.stream.finish(function(chunk)
+    report:push(chunk)
+  end)
+  return report:final(readable, tree:data(), result)
 end
 
 ---@generic T

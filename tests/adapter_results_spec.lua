@@ -26,7 +26,7 @@ local function run_results(positions, events, opts)
   local selection = opts.selection and assert(tree:get_key(opts.selection)) or tree
   local results =
     adapter.results(spec, { code = opts.code or 0, output = "node-output.log" }, selection)
-  os.remove(spec.context.results_path)
+  assert.is_nil(require("neotest-nodejs.compat").uv.fs_stat(spec.context.results_path))
   return results
 end
 

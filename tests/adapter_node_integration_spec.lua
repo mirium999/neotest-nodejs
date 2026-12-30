@@ -1,5 +1,6 @@
 local nio = require("nio")
 local lib = require("neotest.lib")
+local uv = require("neotest-nodejs.compat").uv
 local adapter = require("neotest-nodejs")()
 local ResultStatus = require("neotest.types").ResultStatus
 
@@ -30,7 +31,6 @@ describe("adapter integration with node:test", function()
     })
     if not started then
       spec.context.stop_stream()
-      os.remove(spec.context.results_path)
       error(process, 0)
     end
 
@@ -39,7 +39,7 @@ describe("adapter integration with node:test", function()
     local ok, results =
       pcall(adapter.results, spec, { code = process.code, output = output_path }, tree)
     os.remove(output_path)
-    os.remove(spec.context.results_path)
+    assert.is_nil(uv.fs_stat(spec.context.results_path))
 
     assert.are.equal(opts.exit_code or 0, process.code, process.stdout .. process.stderr)
     assert.is_true(ok, tostring(results))
@@ -338,6 +338,26 @@ describe("adapter integration with node:test", function()
     end)
     nio.fn.chdir(previous_dir)
     assert.is_true(ok, tostring(err))
+  end)
+
+  nio.tests.it("keeps results separate when Node processes run concurrently", function()
+    nio.gather({
+      function()
+        local selected = "calculator::add::adds positive numbers"
+        run_fixture("calculator.test.js", selected, { [selected] = ResultStatus.passed })
+      end,
+      function()
+        local selected = "foo::baz"
+        run_fixture(
+          "../fixtures/partial-suite.cjs",
+          selected,
+          { [selected] = ResultStatus.failed },
+          {
+            exit_code = 1,
+          }
+        )
+      end,
+    })
   end)
 
   nio.tests.it("runs only the file positions Neotest included in a directory", function()
