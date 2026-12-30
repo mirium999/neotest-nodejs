@@ -165,7 +165,8 @@ outside the supported static binding analysis.
 
 ## Test results
 
-Suite hook failures appear on their suites. The adapter shows file load and
+Running an individual test leaves its enclosing suites' aggregate results in
+place. A suite's own hook failures appear on the suite. The adapter shows file load and
 launch failures with the available process output. Skip and todo outcomes appear
 as skipped, and cancelled tests appear as failed with the cancellation reason.
 If the test report is missing or damaged, the adapter keeps usable results and

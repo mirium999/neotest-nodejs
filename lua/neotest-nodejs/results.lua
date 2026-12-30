@@ -43,6 +43,7 @@ local has_encoding_index = vim.fn.has("nvim-0.11") == 1
 ---@field paths table<string, boolean>
 ---@field by_name table<string, neotest.Tree[]>
 ---@field depths table<neotest.Tree, integer>
+---@field selected_suites table<string, boolean>
 ---@field source_lines? string[]
 
 ---@param tree neotest.Tree
@@ -64,8 +65,21 @@ function M.index(tree, absolute_file)
     paths[vim.fs.normalize(realpath)] = true
   end
 
-  local index =
-    { file = file, absolute_file = absolute_file, paths = paths, by_name = {}, depths = {} }
+  local selected_suites = {}
+  for _, position in tree:iter() do
+    if position.type == types.PositionType.namespace then
+      selected_suites[position.id] = true
+    end
+  end
+
+  local index = {
+    file = file,
+    absolute_file = absolute_file,
+    paths = paths,
+    by_name = {},
+    depths = {},
+    selected_suites = selected_suites,
+  }
   index.depths[file] = -1
   for _, node in file:iter_nodes() do
     if node ~= file then
@@ -268,6 +282,21 @@ local function completed_result(event, output)
   return result
 end
 
+---@param position neotest.Position
+---@param event neotest-nodejs.NodeEvent
+---@param index neotest-nodejs.PositionIndex
+---@return boolean
+local function should_report(position, event, index)
+  if position.type ~= types.PositionType.namespace or index.selected_suites[position.id] then
+    return true
+  end
+
+  -- A child-only run can emit an aggregate for its parent suite. A hook failure
+  -- belongs to the suite itself and should still point to that suite.
+  local err = event.data.details and event.data.details.error
+  return event.type == "test:fail" and type(err) == "table" and err.failureType == "hookFailed"
+end
+
 ---@param raw string
 ---@param index neotest-nodejs.PositionIndex
 ---@param output string?
@@ -324,7 +353,7 @@ function M.parse(raw, index, output)
           active[depth] = node or nil
         elseif kind == "test:pass" or kind == "test:fail" then
           completed = true
-          if node then
+          if node and should_report(node:data(), event, index) then
             local result = completed_result(event, output)
             record_result(results, node:data().id, result)
             if result.status == Status.skipped then

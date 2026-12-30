@@ -213,6 +213,14 @@ describe("adapter integration with node:test", function()
     end
   end)
 
+  nio.tests.it("reports a suite's own hook failure when selecting its child", function()
+    local selected = "before hook failure::cancelled test"
+    run_fixture("../fixtures/suite-failures.cjs", selected, {
+      ["before hook failure"] = ResultStatus.failed,
+      [selected] = ResultStatus.failed,
+    }, { exit_code = 1 })
+  end)
+
   nio.tests.it("reports a module load failure at the file position", function()
     local results = run_fixture("../fixtures/load-failure.cjs", nil, {
       [""] = ResultStatus.failed,
@@ -240,6 +248,67 @@ describe("adapter integration with node:test", function()
       assert.matches("--invalid-neotest-option", result.short, 1, true)
     end
   )
+
+  nio.tests.it("keeps the suite status independent of individual test runs", function()
+    local project = vim.fs.normalize(vim.fn.fnamemodify("node-test-fixture", ":p"))
+    local path = project .. "/fixtures/partial-suite.cjs"
+    local suite_id = path .. "::foo"
+    local completed, suite_updates
+    local neotest = require("neotest")
+    neotest.setup({
+      adapters = {
+        require("neotest-nodejs")({
+          isTestFile = function(file)
+            return file == path
+          end,
+        }),
+      },
+      consumers = {
+        integration = function(client)
+          client.listeners.results = function(adapter_id, run_results, partial)
+            if run_results[suite_id] then
+              suite_updates = suite_updates + 1
+            end
+            if not partial then
+              local suite = client:get_results(adapter_id)[suite_id]
+              completed.set({ results = run_results, suite_status = suite and suite.status })
+            end
+          end
+        end,
+      },
+    })
+
+    local previous_dir = nio.fn.chdir(project)
+    local function run(id)
+      completed = nio.control.future()
+      suite_updates = 0
+      neotest.run.run({ id, concurrent = false })
+      return completed.wait()
+    end
+    local ok, err = pcall(function()
+      local bar = run(suite_id .. "::bar")
+      assert.are.equal(ResultStatus.passed, bar.results[suite_id .. "::bar"].status)
+      assert.is_nil(bar.suite_status)
+      assert.are.equal(0, suite_updates)
+
+      local baz = run(suite_id .. "::baz")
+      assert.are.equal(ResultStatus.failed, baz.results[suite_id .. "::baz"].status)
+      assert.is_nil(baz.suite_status)
+      assert.are.equal(0, suite_updates)
+
+      local suite = run(suite_id)
+      assert.are.equal(ResultStatus.failed, suite.suite_status)
+      assert.are.equal(ResultStatus.passed, suite.results[suite_id .. "::bar"].status)
+      assert.are.equal(ResultStatus.failed, suite.results[suite_id .. "::baz"].status)
+
+      local passing_child = run(suite_id .. "::bar")
+      assert.are.equal(ResultStatus.passed, passing_child.results[suite_id .. "::bar"].status)
+      assert.are.equal(ResultStatus.failed, passing_child.suite_status)
+      assert.are.equal(0, suite_updates)
+    end)
+    nio.fn.chdir(previous_dir)
+    assert.is_true(ok, tostring(err))
+  end)
 
   nio.tests.it("runs only the file positions Neotest included in a directory", function()
     local project = vim.fs.normalize(vim.fn.fnamemodify("node-test-fixture", ":p"))
