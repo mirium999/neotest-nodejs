@@ -163,15 +163,30 @@ When a loop generates tests, discovery represents each statically named call
 site once. Indirect callbacks, reassignment, and arbitrary wrappers are
 outside the supported static binding analysis.
 
+## Test results
+
+Suite hook failures appear on their suites. The adapter shows file load and
+launch failures with the available process output. Skip and todo outcomes appear
+as skipped, and cancelled tests appear as failed with the cancellation reason.
+If the test report is missing or damaged, the adapter keeps usable results and
+reports the problem with the exit code and console output when available.
+
 ### Ambiguous test and suite names
 
 Node.js builds a test's full name by joining its ancestors and its own name
 with spaces. The adapter's Neotest position IDs join those parts with `::`.
 These two forms can collide in different ways within a file.
 
+The adapter uses event IDs and source locations to match reported tests to
+their declarations. Neotest displays one result per position ID. When
+multiple declarations with the same position ID report results in a single
+run, the adapter marks the shared result as failed if any of those results
+failed, regardless of event order. A separate run can update that shared
+result.
+
 | Names in the same file | Selection and results |
 | --- | --- |
-| Two `foo` suites each contain a test named `bar`. | Selecting either `bar` runs both tests. They share one position ID, so one result can overwrite the other, including a success overwriting a failure. |
+| Two `foo` suites each contain a test named `bar`. | Selecting either `bar` runs both tests. They share one position ID. If either test fails, the shared result is shown as failed. |
 | Two `foo` suites contain different tests, such as `bar` and `baz`. | Selecting `bar` or `baz` can run just that test and report its own result. Selecting `foo` runs both suites. Both suite positions share the same aggregate status. |
 | Suite `foo bar` contains test `baz`, and suite `foo` contains test `bar baz`. | Both tests have the Node.js full name `foo bar baz`. Selecting either runs both. The adapter reports their results separately because their position IDs differ. |
 | Suite `foo::bar` contains test `baz`, and suite `foo` contains test `bar::baz`. | Node.js can select the names separately. Both positions share the ID suffix `foo::bar::baz`, so looking up the position or displaying its result can conflate the two. |
