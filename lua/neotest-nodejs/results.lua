@@ -6,7 +6,8 @@ local Status = types.ResultStatus
 local has_encoding_index = vim.fn.has("nvim-0.11") == 1
 
 ---@class neotest-nodejs.EventError
----@field cause? any
+---@field cause? neotest-nodejs.EventError|string|number|boolean
+---@field name? string
 ---@field message? string
 ---@field stack? string
 ---@field failureType? string
@@ -122,29 +123,29 @@ local function decode(line)
   return event
 end
 
----@param err any
+---@param err neotest-nodejs.EventError|string|number|boolean|nil
 ---@return string?
 local function error_message(err)
   if type(err) == "string" and err ~= "" then
     return err
+  elseif type(err) == "number" or type(err) == "boolean" then
+    return tostring(err)
   elseif type(err) ~= "table" then
     return
   end
 
-  local cause = err.cause
-  if type(cause) == "string" and cause ~= "" then
+  local cause = error_message(err.cause)
+  local message = err.stack or err.message or cause or err.failureType or err.code
+  if cause and err.code == "ERR_TEST_FAILURE" and type(err.message) == "string" then
+    message = err.message
+  end
+  if type(message) ~= "string" or message == "" then
     return cause
-  elseif type(cause) == "table" then
-    local message = cause.stack or cause.message
-    if type(message) == "string" and message ~= "" then
-      return message
-    end
   end
-
-  local message = err.stack or err.message or err.failureType or err.code
-  if type(message) == "string" and message ~= "" then
-    return message
+  if cause and cause ~= message then
+    return message .. "\nCaused by: " .. cause
   end
+  return message
 end
 
 ---@param index neotest-nodejs.PositionIndex

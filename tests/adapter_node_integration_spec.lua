@@ -205,8 +205,12 @@ describe("adapter integration with node:test", function()
       ["skipped suite::skipped descendant"] = ResultStatus.skipped,
     }, { exit_code = 1 })
     for id, result in pairs(results) do
-      if vim.endswith(id, "hook failure") then
-        assert.matches("hookFailed", result.errors[1].message, 1, true)
+      if vim.endswith(id, "before hook failure") then
+        assert.matches("setup failed", result.errors[1].message, 1, true)
+        assert.matches("hook dependency failed", result.errors[1].message, 1, true)
+        assert.matches("suite-failures.cjs:4:", result.errors[1].message, 1, true)
+      elseif vim.endswith(id, "after hook failure") then
+        assert.matches("teardown failed", result.errors[1].message, 1, true)
       elseif vim.endswith(id, "cancelled test") then
         assert.matches("cancelled", result.errors[1].message, 1, true)
       end
