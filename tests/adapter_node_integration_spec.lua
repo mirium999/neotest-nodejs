@@ -225,6 +225,32 @@ describe("adapter integration with node:test", function()
     }, { exit_code = 1 })
   end)
 
+  nio.tests.it(
+    "attributes diagnostics by source position and keeps console output on the file",
+    function()
+      local results = run_fixture("../fixtures/output-attribution.cjs", nil, {
+        [""] = ResultStatus.passed,
+        ["first log"] = ResultStatus.passed,
+        ["second log"] = ResultStatus.passed,
+      })
+      for id, result in pairs(results) do
+        if vim.endswith(id, "::first log") then
+          assert.matches("[diagnostic] first note", result.short, 1, true)
+          assert.is_nil(result.short:find("second note", 1, true))
+          assert.is_nil(result.short:find("unscoped", 1, true))
+        elseif vim.endswith(id, "::second log") then
+          assert.matches("[diagnostic] second note", result.short, 1, true)
+          assert.is_nil(result.short:find("first note", 1, true))
+          assert.is_nil(result.short:find("unscoped", 1, true))
+        else
+          assert.matches("[stdout] unscoped stdout", result.short, 1, true)
+          assert.matches("[stderr] unscoped stderr", result.short, 1, true)
+          assert.is_nil(result.short:find("note", 1, true))
+        end
+      end
+    end
+  )
+
   nio.tests.it("reports a module load failure at the file position", function()
     local results = run_fixture("../fixtures/load-failure.cjs", nil, {
       [""] = ResultStatus.failed,

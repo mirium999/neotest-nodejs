@@ -43,6 +43,7 @@ local has_encoding_index = vim.fn.has("nvim-0.11") == 1
 ---@field absolute_file string
 ---@field paths table<string, boolean>
 ---@field by_name table<string, neotest.Tree[]>
+---@field by_line table<integer, neotest.Tree[]>
 ---@field depths table<neotest.Tree, integer>
 ---@field selected_suites table<string, boolean>
 ---@field source_lines? string[]
@@ -78,15 +79,21 @@ function M.index(tree, absolute_file)
     absolute_file = absolute_file,
     paths = paths,
     by_name = {},
+    by_line = {},
     depths = {},
     selected_suites = selected_suites,
   }
   index.depths[file] = -1
   for _, node in file:iter_nodes() do
     if node ~= file then
-      local name = node:data().name
-      index.by_name[name] = index.by_name[name] or {}
-      table.insert(index.by_name[name], node)
+      local position = node:data()
+      index.by_name[position.name] = index.by_name[position.name] or {}
+      table.insert(index.by_name[position.name], node)
+      if position.range then
+        local line = position.range[1] + 1
+        index.by_line[line] = index.by_line[line] or {}
+        table.insert(index.by_line[line], node)
+      end
       index.depths[node] = index.depths[node:parent()] + 1
     end
   end
@@ -200,13 +207,15 @@ end
 ---@param parent neotest.Tree?
 ---@return neotest.Tree?
 local function find_position(index, data, parent)
-  if not data.name or (data.file and not same_file(index, data.file)) then
+  if data.file and not same_file(index, data.file) then
     return
   end
 
   local candidates = {}
   local event_kind = (data.details and data.details.type) or data.type
-  for _, node in ipairs(index.by_name[data.name] or {}) do
+  local positions = data.name and index.by_name[data.name]
+    or (data.line and index.by_line[data.line])
+  for _, node in ipairs(positions or {}) do
     local pos = node:data()
     local kind = pos.type == types.PositionType.namespace and "suite" or "test"
     if
@@ -298,12 +307,22 @@ local function should_report(position, event, index)
   return event.type == "test:fail" and type(err) == "table" and err.failureType == "hookFailed"
 end
 
+---@param result neotest.Result
+---@param messages string[]
+local function append_messages(result, messages)
+  if #messages > 0 then
+    local short = result.short and (result.short .. "\n\n") or ""
+    result.short = short .. "Node test output:\n" .. table.concat(messages, "\n")
+  end
+end
+
 ---@param raw string
 ---@param index neotest-nodejs.PositionIndex
 ---@param output string?
 ---@return table<string, neotest.Result> results
 ---@return integer malformed
 ---@return boolean completed
+---@return string[] file_messages
 function M.parse(raw, index, output)
   ---@type table<string, neotest.Result>
   local results = {}
@@ -376,7 +395,8 @@ function M.parse(raw, index, output)
         and data.message
         and (kind == "test:diagnostic" or kind == "test:stdout" or kind == "test:stderr")
       then
-        local node = data.testId and by_id[data.testId] or find_position(index, data, nil)
+        local node = data.testId and by_id[data.testId]
+          or (data.line and find_position(index, data, nil))
         local messages = file_messages
         if node then
           local id = node:data().id
@@ -388,16 +408,11 @@ function M.parse(raw, index, output)
     end
   end
 
+  position_messages[index.file:data().id] = file_messages
   for id, result in pairs(results) do
-    local messages = vim.list_extend({}, position_messages[id] or {})
-    vim.list_extend(messages, file_messages)
-    if #messages > 0 then
-      result.short = (result.short or "")
-        .. "\n\nNode test output:\n"
-        .. table.concat(messages, "\n")
-    end
+    append_messages(result, position_messages[id] or {})
   end
-  return results, malformed, completed
+  return results, malformed, completed, file_messages
 end
 
 ---@param output string?
@@ -456,8 +471,9 @@ end
 ---@param strategy neotest.StrategyResult
 ---@return table<string, neotest.Result>
 function M.final(raw, index, selection, strategy)
-  local results, malformed, completed = M.parse(raw or "", index, strategy.output)
+  local results, malformed, completed, file_messages = M.parse(raw or "", index, strategy.output)
   local file_id = index.file:data().id
+  local file_has_messages = results[file_id] ~= nil
 
   if raw == nil then
     report_run_failure(results, strategy, selection.id, "Could not read the Node.js test report")
@@ -483,17 +499,30 @@ function M.final(raw, index, selection, strategy)
   end
 
   if strategy.code ~= 0 then
+    local failed = false
     for _, result in pairs(results) do
-      if result.status == Status.failed then
-        return results
-      end
+      failed = failed or result.status == Status.failed
     end
-    report_run_failure(
-      results,
-      strategy,
-      file_id,
-      "Node.js execution failed after reporting test results"
-    )
+    if not failed then
+      report_run_failure(
+        results,
+        strategy,
+        file_id,
+        "Node.js execution failed after reporting test results"
+      )
+    end
+  end
+
+  if #file_messages > 0 and not file_has_messages then
+    if not results[file_id] and selection.type == types.PositionType.file then
+      results[file_id] = {
+        status = strategy.code == 0 and Status.passed or Status.failed,
+        output = strategy.output,
+      }
+    end
+    if results[file_id] then
+      append_messages(results[file_id], file_messages)
+    end
   end
 
   return results

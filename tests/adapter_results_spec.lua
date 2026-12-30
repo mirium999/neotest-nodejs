@@ -170,19 +170,25 @@ describe("adapter.results", function()
     assert.are.equal("parent cancelled it", results.cancelled.errors[1].message)
   end)
 
-  nio.tests.it("keeps diagnostics and output with matching results", function()
-    local results = run_results({ file, position("logs", "test", "logs") }, {
-      terminal("start", { name = "logs", testId = 1 }),
-      terminal("stdout", { message = "hello stdout\n" }),
-      terminal("stderr", { message = "hello stderr\n" }),
-      terminal("pass", { name = "logs", testId = 1 }),
-      terminal("diagnostic", { testId = 1, message = "created useful diagnostic" }),
-    })
+  nio.tests.it(
+    "keeps unscoped output on the file and attributed diagnostics on the test",
+    function()
+      local results = run_results({ file, position("logs", "test", "logs") }, {
+        terminal("start", { name = "logs", testId = 1 }),
+        terminal("stdout", { message = "hello stdout\n" }),
+        terminal("stderr", { message = "hello stderr\n" }),
+        terminal("pass", { name = "logs", testId = 1 }),
+        terminal("diagnostic", { testId = 1, message = "created useful diagnostic" }),
+      })
 
-    assert.matches("[stdout] hello stdout", results.logs.short, 1, true)
-    assert.matches("[stderr] hello stderr", results.logs.short, 1, true)
-    assert.matches("[diagnostic] created useful diagnostic", results.logs.short, 1, true)
-  end)
+      assert.matches("[stdout] hello stdout", results[path].short, 1, true)
+      assert.matches("[stderr] hello stderr", results[path].short, 1, true)
+      assert.is_nil(results[path].short:find("created useful diagnostic", 1, true))
+      assert.matches("[diagnostic] created useful diagnostic", results.logs.short, 1, true)
+      assert.is_nil(results.logs.short:find("hello stdout", 1, true))
+      assert.is_nil(results.logs.short:find("hello stderr", 1, true))
+    end
+  )
   nio.tests.it("preserves valid results alongside a corrupt report", function()
     local results = run_results({ file, position("observed", "test", "observed") }, {
       terminal("pass", { name = "observed" }),
