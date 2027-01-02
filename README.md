@@ -166,9 +166,15 @@ outside the supported static binding analysis.
 ## Test results
 
 Running an individual test leaves its enclosing suites' aggregate results in
-place. A suite's own hook failures appear on the suite. The adapter shows file load and
-launch failures with the available process output. Skip and todo outcomes appear
-as skipped, and cancelled tests appear as failed with the cancellation reason.
+place. A suite's own hook failures appear on the suite. The adapter shows
+file load and launch failures with the available process output.
+
+When Node provides a diagnostic's test ID or source position, the adapter
+shows it with that test. Output with only a file attribution is shown on the
+file result when available and in the full process output.
+
+Skip and todo outcomes appear as skipped. Cancelled tests appear as failed
+with the cancellation reason.
 If the test report is missing or damaged, the adapter keeps usable results and
 reports the problem with the exit code and console output when available.
 

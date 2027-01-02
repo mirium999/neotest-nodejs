@@ -1,7 +1,7 @@
 const { after, before, suite, test } = require('node:test')
 
 suite('before hook failure', () => {
-  before(() => { throw new Error('setup failed') })
+  before(() => { throw new Error('setup failed', { cause: new Error('hook dependency failed') }) })
   test('cancelled test', () => {})
 })
 

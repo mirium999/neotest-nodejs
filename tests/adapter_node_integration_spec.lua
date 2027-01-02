@@ -1,5 +1,6 @@
 local nio = require("nio")
 local lib = require("neotest.lib")
+local uv = require("neotest-nodejs.compat").uv
 local adapter = require("neotest-nodejs")()
 local ResultStatus = require("neotest.types").ResultStatus
 
@@ -30,7 +31,6 @@ describe("adapter integration with node:test", function()
     })
     if not started then
       spec.context.stop_stream()
-      os.remove(spec.context.results_path)
       error(process, 0)
     end
 
@@ -39,7 +39,7 @@ describe("adapter integration with node:test", function()
     local ok, results =
       pcall(adapter.results, spec, { code = process.code, output = output_path }, tree)
     os.remove(output_path)
-    os.remove(spec.context.results_path)
+    assert.is_nil(uv.fs_stat(spec.context.results_path))
 
     assert.are.equal(opts.exit_code or 0, process.code, process.stdout .. process.stderr)
     assert.is_true(ok, tostring(results))
@@ -205,8 +205,12 @@ describe("adapter integration with node:test", function()
       ["skipped suite::skipped descendant"] = ResultStatus.skipped,
     }, { exit_code = 1 })
     for id, result in pairs(results) do
-      if vim.endswith(id, "hook failure") then
-        assert.matches("hookFailed", result.errors[1].message, 1, true)
+      if vim.endswith(id, "before hook failure") then
+        assert.matches("setup failed", result.errors[1].message, 1, true)
+        assert.matches("hook dependency failed", result.errors[1].message, 1, true)
+        assert.matches("suite-failures.cjs:4:", result.errors[1].message, 1, true)
+      elseif vim.endswith(id, "after hook failure") then
+        assert.matches("teardown failed", result.errors[1].message, 1, true)
       elseif vim.endswith(id, "cancelled test") then
         assert.matches("cancelled", result.errors[1].message, 1, true)
       end
@@ -220,6 +224,32 @@ describe("adapter integration with node:test", function()
       [selected] = ResultStatus.failed,
     }, { exit_code = 1 })
   end)
+
+  nio.tests.it(
+    "attributes diagnostics by source position and keeps console output on the file",
+    function()
+      local results = run_fixture("../fixtures/output-attribution.cjs", nil, {
+        [""] = ResultStatus.passed,
+        ["first log"] = ResultStatus.passed,
+        ["second log"] = ResultStatus.passed,
+      })
+      for id, result in pairs(results) do
+        if vim.endswith(id, "::first log") then
+          assert.matches("[diagnostic] first note", result.short, 1, true)
+          assert.is_nil(result.short:find("second note", 1, true))
+          assert.is_nil(result.short:find("unscoped", 1, true))
+        elseif vim.endswith(id, "::second log") then
+          assert.matches("[diagnostic] second note", result.short, 1, true)
+          assert.is_nil(result.short:find("first note", 1, true))
+          assert.is_nil(result.short:find("unscoped", 1, true))
+        else
+          assert.matches("[stdout] unscoped stdout", result.short, 1, true)
+          assert.matches("[stderr] unscoped stderr", result.short, 1, true)
+          assert.is_nil(result.short:find("note", 1, true))
+        end
+      end
+    end
+  )
 
   nio.tests.it("reports a module load failure at the file position", function()
     local results = run_fixture("../fixtures/load-failure.cjs", nil, {
@@ -308,6 +338,26 @@ describe("adapter integration with node:test", function()
     end)
     nio.fn.chdir(previous_dir)
     assert.is_true(ok, tostring(err))
+  end)
+
+  nio.tests.it("keeps results separate when Node processes run concurrently", function()
+    nio.gather({
+      function()
+        local selected = "calculator::add::adds positive numbers"
+        run_fixture("calculator.test.js", selected, { [selected] = ResultStatus.passed })
+      end,
+      function()
+        local selected = "foo::baz"
+        run_fixture(
+          "../fixtures/partial-suite.cjs",
+          selected,
+          { [selected] = ResultStatus.failed },
+          {
+            exit_code = 1,
+          }
+        )
+      end,
+    })
   end)
 
   nio.tests.it("runs only the file positions Neotest included in a directory", function()

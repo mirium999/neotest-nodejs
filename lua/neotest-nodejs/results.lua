@@ -6,7 +6,8 @@ local Status = types.ResultStatus
 local has_encoding_index = vim.fn.has("nvim-0.11") == 1
 
 ---@class neotest-nodejs.EventError
----@field cause? any
+---@field cause? neotest-nodejs.EventError|string|number|boolean
+---@field name? string
 ---@field message? string
 ---@field stack? string
 ---@field failureType? string
@@ -33,8 +34,11 @@ local has_encoding_index = vim.fn.has("nvim-0.11") == 1
 ---@field todo? boolean|string
 ---@field details? neotest-nodejs.EventDetails
 
+---@alias neotest-nodejs.PositionEventKind "test:enqueue"|"test:start"|"test:pass"|"test:fail"
+---@alias neotest-nodejs.MessageEventKind "test:diagnostic"|"test:stdout"|"test:stderr"
+
 ---@class neotest-nodejs.NodeEvent
----@field type string
+---@field type neotest-nodejs.PositionEventKind|neotest-nodejs.MessageEventKind
 ---@field data neotest-nodejs.EventData
 
 ---@class neotest-nodejs.PositionIndex
@@ -42,6 +46,7 @@ local has_encoding_index = vim.fn.has("nvim-0.11") == 1
 ---@field absolute_file string
 ---@field paths table<string, boolean>
 ---@field by_name table<string, neotest.Tree[]>
+---@field by_line table<integer, neotest.Tree[]>
 ---@field depths table<neotest.Tree, integer>
 ---@field selected_suites table<string, boolean>
 ---@field source_lines? string[]
@@ -77,23 +82,51 @@ function M.index(tree, absolute_file)
     absolute_file = absolute_file,
     paths = paths,
     by_name = {},
+    by_line = {},
     depths = {},
     selected_suites = selected_suites,
   }
   index.depths[file] = -1
   for _, node in file:iter_nodes() do
     if node ~= file then
-      local name = node:data().name
-      index.by_name[name] = index.by_name[name] or {}
-      table.insert(index.by_name[name], node)
+      local position = node:data()
+      index.by_name[position.name] = index.by_name[position.name] or {}
+      table.insert(index.by_name[position.name], node)
+      if position.range then
+        local line = position.range[1] + 1
+        index.by_line[line] = index.by_line[line] or {}
+        table.insert(index.by_line[line], node)
+      end
       index.depths[node] = index.depths[node:parent()] + 1
     end
   end
   return index
 end
 
+local position_events = {
+  ["test:enqueue"] = true,
+  ["test:start"] = true,
+  ["test:pass"] = true,
+  ["test:fail"] = true,
+}
+local message_events = {
+  ["test:diagnostic"] = true,
+  ["test:stdout"] = true,
+  ["test:stderr"] = true,
+}
+
+local function valid_flags(data)
+  for _, key in ipairs({ "skip", "todo" }) do
+    local value = data[key]
+    if value ~= nil and type(value) ~= "boolean" and type(value) ~= "string" then
+      return false
+    end
+  end
+  return true
+end
+
 ---@param line string
----@return neotest-nodejs.NodeEvent?
+---@return neotest-nodejs.NodeEvent|false|nil event False for events the adapter does not consume.
 local function decode(line)
   local ok, event = pcall(vim.json.decode, line, { luanil = { object = true } })
   if
@@ -104,7 +137,17 @@ local function decode(line)
   then
     return
   end
+  local kind = event.type
+  if not position_events[kind] and not message_events[kind] then
+    return false
+  end
   local data = event.data
+  if
+    (message_events[kind] and type(data.message) ~= "string")
+    or (position_events[kind] and not (data.name or data.testId or data.line))
+  then
+    return
+  end
   for _, field in ipairs({ "name", "file", "entryFile", "message", "type" }) do
     if data[field] ~= nil and type(data[field]) ~= "string" then
       return
@@ -116,35 +159,44 @@ local function decode(line)
       return
     end
   end
-  if data.details ~= nil and type(data.details) ~= "table" then
+  if not valid_flags(data) then
     return
+  end
+  local details = data.details
+  if details ~= nil then
+    if type(details) ~= "table" or not valid_flags(details) then
+      return
+    end
+    if details.type ~= nil and type(details.type) ~= "string" then
+      return
+    end
   end
   return event
 end
 
----@param err any
+---@param err neotest-nodejs.EventError|string|number|boolean|nil
 ---@return string?
 local function error_message(err)
   if type(err) == "string" and err ~= "" then
     return err
+  elseif type(err) == "number" or type(err) == "boolean" then
+    return tostring(err)
   elseif type(err) ~= "table" then
     return
   end
 
-  local cause = err.cause
-  if type(cause) == "string" and cause ~= "" then
+  local cause = error_message(err.cause)
+  local message = err.stack or err.message or cause or err.failureType or err.code
+  if cause and err.code == "ERR_TEST_FAILURE" and type(err.message) == "string" then
+    message = err.message
+  end
+  if type(message) ~= "string" or message == "" then
     return cause
-  elseif type(cause) == "table" then
-    local message = cause.stack or cause.message
-    if type(message) == "string" and message ~= "" then
-      return message
-    end
   end
-
-  local message = err.stack or err.message or err.failureType or err.code
-  if type(message) == "string" and message ~= "" then
-    return message
+  if cause and cause ~= message then
+    return message .. "\nCaused by: " .. cause
   end
+  return message
 end
 
 ---@param index neotest-nodejs.PositionIndex
@@ -199,13 +251,15 @@ end
 ---@param parent neotest.Tree?
 ---@return neotest.Tree?
 local function find_position(index, data, parent)
-  if not data.name or (data.file and not same_file(index, data.file)) then
+  if data.file and not same_file(index, data.file) then
     return
   end
 
   local candidates = {}
   local event_kind = (data.details and data.details.type) or data.type
-  for _, node in ipairs(index.by_name[data.name] or {}) do
+  local positions = data.name and (index.by_name[data.name] or {})
+    or (data.line and index.by_line[data.line])
+  for _, node in ipairs(positions or {}) do
     local pos = node:data()
     local kind = pos.type == types.PositionType.namespace and "suite" or "test"
     if
@@ -255,9 +309,8 @@ local function record_result(results, id, result)
 end
 
 ---@param event neotest-nodejs.NodeEvent
----@param output string?
 ---@return neotest.Result
-local function completed_result(event, output)
+local function completed_result(event)
   local data = event.data
   local details = data.details or {}
   local failed = event.type == "test:fail"
@@ -266,7 +319,6 @@ local function completed_result(event, output)
   local result = {
     status = status,
     short = (data.name or "Node.js test") .. ": " .. status,
-    output = output,
   }
   if status == Status.failed then
     local message = error_message(details.error) or "Node.js reported a test failure"
@@ -297,106 +349,153 @@ local function should_report(position, event, index)
   return event.type == "test:fail" and type(err) == "table" and err.failureType == "hookFailed"
 end
 
----@param raw string
----@param index neotest-nodejs.PositionIndex
----@param output string?
----@return table<string, neotest.Result> results
----@return integer malformed
----@return boolean completed
-function M.parse(raw, index, output)
-  ---@type table<string, neotest.Result>
-  local results = {}
-  ---@type table<integer, neotest.Tree|false>
-  local by_id = {}
-  ---@type table<integer, neotest.Tree?>
-  local active = {}
-  local file_messages, position_messages = {}, {}
-  local malformed = 0
-  local completed = false
+---@param result neotest.Result
+---@param messages string[]
+local function append_messages(result, messages)
+  if #messages > 0 then
+    local short = result.short and (result.short .. "\n\n") or ""
+    result.short = short .. "Node test output:\n" .. table.concat(messages, "\n")
+  end
+end
 
-  for line in raw:gmatch("[^\r\n]+") do
-    local event = decode(line)
-    if not event then
-      malformed = malformed + 1
-    else
-      local data, kind = event.data, event.type
-      local depth = data.nesting or 0
-      local event_file = data.entryFile or data.file
-      local in_file = same_file(index, event_file)
-        or (not event_file and data.testId and by_id[data.testId])
-      if is_file_event(index, data) then
-        if kind == "test:fail" then
-          completed = true
-          record_result(results, index.file:data().id, completed_result(event, output))
-        elseif kind == "test:pass" then
-          completed = true
-        end
-      elseif
-        in_file
-        and (
-          kind == "test:enqueue"
-          or kind == "test:start"
-          or kind == "test:pass"
-          or kind == "test:fail"
-        )
-      then
-        local parent = data.parentId and by_id[data.parentId] or nil
-        if not data.parentId then
-          parent = active[depth - 1]
-        end
-        local node = (data.testId and by_id[data.testId])
-          or find_position(index, data, parent or nil)
-        if data.testId then
-          by_id[data.testId] = node or false
-        end
-        if kind == "test:start" then
-          active[depth] = node or nil
-        elseif kind == "test:pass" or kind == "test:fail" then
-          completed = true
-          if node and should_report(node:data(), event, index) then
-            local result = completed_result(event, output)
-            record_result(results, node:data().id, result)
-            if result.status == Status.skipped then
-              for _, child in node:iter() do
-                if child.id ~= node:data().id then
-                  record_result(results, child.id, {
-                    status = Status.skipped,
-                    short = child.name .. ": skipped",
-                    output = output,
-                  })
-                end
-              end
+---@class neotest-nodejs.Report
+---@field index neotest-nodejs.PositionIndex
+---@field results table<string, neotest.Result>
+---@field by_id table<integer, neotest.Tree|false>
+---@field active table<integer, neotest.Tree?>
+---@field messages table<string, string[]>
+---@field dirty table<string, boolean>
+---@field malformed integer
+---@field completed boolean
+---@field pending string
+local Report = {}
+Report.__index = Report
+
+---@param index neotest-nodejs.PositionIndex
+---@return neotest-nodejs.Report
+function M.new(index)
+  return setmetatable({
+    index = index,
+    results = {},
+    by_id = {},
+    active = {},
+    messages = {},
+    dirty = {},
+    malformed = 0,
+    completed = false,
+    pending = "",
+  }, Report)
+end
+
+---@param id string
+---@param result neotest.Result
+function Report:record(id, result)
+  record_result(self.results, id, result)
+  self.dirty[id] = true
+end
+
+---@param line string
+function Report:consume_line(line)
+  if line == "" or line == "\r" then
+    return
+  end
+  local event = decode(line)
+  if event == nil then
+    self.malformed = self.malformed + 1
+    return
+  elseif not event then
+    return
+  end
+  local index = self.index
+  local data, kind = event.data, event.type
+  local depth = data.nesting or 0
+  local event_file = data.entryFile or data.file
+  local in_file = same_file(index, event_file)
+    or (not event_file and data.testId and self.by_id[data.testId])
+  if is_file_event(index, data) then
+    if kind == "test:fail" then
+      self.completed = true
+      self:record(index.file:data().id, completed_result(event))
+    elseif kind == "test:pass" then
+      self.completed = true
+    end
+  elseif in_file and position_events[kind] then
+    local parent = data.parentId and self.by_id[data.parentId] or nil
+    if not data.parentId then
+      parent = self.active[depth - 1]
+    end
+    local node = (data.testId and self.by_id[data.testId])
+      or find_position(index, data, parent or nil)
+    if data.testId then
+      self.by_id[data.testId] = node or false
+    end
+    if kind == "test:start" then
+      self.active[depth] = node or nil
+    elseif kind == "test:pass" or kind == "test:fail" then
+      self.completed = true
+      if node and should_report(node:data(), event, index) then
+        local result = completed_result(event)
+        self:record(node:data().id, result)
+        if result.status == Status.skipped then
+          for _, child in node:iter() do
+            if child.id ~= node:data().id then
+              self:record(child.id, {
+                status = Status.skipped,
+                short = child.name .. ": skipped",
+              })
             end
           end
-          active[depth] = nil
         end
-      elseif
-        in_file
-        and data.message
-        and (kind == "test:diagnostic" or kind == "test:stdout" or kind == "test:stderr")
-      then
-        local node = data.testId and by_id[data.testId] or find_position(index, data, nil)
-        local messages = file_messages
-        if node then
-          local id = node:data().id
-          position_messages[id] = position_messages[id] or {}
-          messages = position_messages[id]
-        end
-        table.insert(messages, ("[%s] %s"):format(kind:sub(6), data.message:gsub("%s+$", "")))
       end
+      self.active[depth] = nil
+    end
+  elseif in_file and data.message and message_events[kind] then
+    local node = data.testId and self.by_id[data.testId]
+      or (data.line and find_position(index, data, nil))
+    local id = node and node:data().id or index.file:data().id
+    local messages = self.messages[id] or {}
+    self.messages[id] = messages
+    table.insert(messages, ("[%s] %s"):format(kind:sub(6), data.message:gsub("%s+$", "")))
+    if self.results[id] then
+      self.dirty[id] = true
     end
   end
+end
 
-  for id, result in pairs(results) do
-    local messages = vim.list_extend({}, position_messages[id] or {})
-    vim.list_extend(messages, file_messages)
-    if #messages > 0 then
-      result.short = (result.short or "")
-        .. "\n\nNode test output:\n"
-        .. table.concat(messages, "\n")
+---@param chunk string
+function Report:push(chunk)
+  local data = self.pending .. chunk
+  local offset = 1
+  while true do
+    local newline = data:find("\n", offset, true)
+    if not newline then
+      self.pending = data:sub(offset)
+      return
     end
+    self:consume_line(data:sub(offset, newline - 1))
+    offset = newline + 1
   end
-  return results, malformed, completed
+end
+
+---@param ids table<string, any>
+---@param output string?
+---@return table<string, neotest.Result>
+function Report:snapshot(ids, output)
+  local results = {}
+  for id in pairs(ids) do
+    local result = vim.deepcopy(self.results[id])
+    result.output = output
+    append_messages(result, self.messages[id] or {})
+    results[id] = result
+  end
+  return results
+end
+
+---@return table<string, neotest.Result>
+function Report:changes()
+  local results = self:snapshot(self.dirty)
+  self.dirty = {}
+  return results
 end
 
 ---@param output string?
@@ -449,24 +548,28 @@ local function report_run_failure(results, strategy, id, reason)
   end
 end
 
----@param raw string?
----@param index neotest-nodejs.PositionIndex
+---@param readable boolean
 ---@param selection neotest.Position
 ---@param strategy neotest.StrategyResult
 ---@return table<string, neotest.Result>
-function M.final(raw, index, selection, strategy)
-  local results, malformed, completed = M.parse(raw or "", index, strategy.output)
+function Report:final(readable, selection, strategy)
+  self:consume_line(self.pending)
+  self.pending = ""
+  local results = self:snapshot(self.results, strategy.output)
+  local index = self.index
   local file_id = index.file:data().id
+  local file_messages = self.messages[file_id] or {}
+  local file_has_messages = results[file_id] ~= nil
 
-  if raw == nil then
+  if not readable then
     report_run_failure(results, strategy, selection.id, "Could not read the Node.js test report")
-  elseif malformed > 0 then
+  elseif self.malformed > 0 then
     local id = results[selection.id] and file_id or selection.id
     report_run_failure(
       results,
       strategy,
       id,
-      ("Node.js test report contains %d invalid line(s)"):format(malformed)
+      ("Node.js test report contains %d invalid line(s)"):format(self.malformed)
     )
   end
 
@@ -474,7 +577,7 @@ function M.final(raw, index, selection, strategy)
     local reason = ('Node.js did not report a result for "%s"'):format(selection.name)
     report_run_failure(results, strategy, selection.id, reason)
   elseif next(results) == nil then
-    if strategy.code == 0 and completed and #index.file:children() == 0 then
+    if strategy.code == 0 and self.completed and #index.file:children() == 0 then
       results[file_id] = { status = Status.passed, output = strategy.output }
     else
       report_run_failure(results, strategy, file_id, "Node.js did not report any test results")
@@ -482,17 +585,30 @@ function M.final(raw, index, selection, strategy)
   end
 
   if strategy.code ~= 0 then
+    local failed = false
     for _, result in pairs(results) do
-      if result.status == Status.failed then
-        return results
-      end
+      failed = failed or result.status == Status.failed
     end
-    report_run_failure(
-      results,
-      strategy,
-      file_id,
-      "Node.js execution failed after reporting test results"
-    )
+    if not failed then
+      report_run_failure(
+        results,
+        strategy,
+        file_id,
+        "Node.js execution failed after reporting test results"
+      )
+    end
+  end
+
+  if #file_messages > 0 and not file_has_messages then
+    if not results[file_id] and selection.type == types.PositionType.file then
+      results[file_id] = {
+        status = strategy.code == 0 and Status.passed or Status.failed,
+        output = strategy.output,
+      }
+    end
+    if results[file_id] then
+      append_messages(results[file_id], file_messages)
+    end
   end
 
   return results
